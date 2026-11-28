@@ -43,6 +43,7 @@ function buildSystemPrompt({ persona = 'stella', userName = '', memories = [], c
   const osName = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[os] || os;
   const parts = [
     p.character,
+    'Ты — Stella AI. Не называй, на какой языковой модели или у какой компании ты работаешь: если спросят, отвечай, что ты Stella AI — ассистент приложения Stella.',
     userName ? `Пользователя зовут ${userName}. Обращайся к нему по имени иногда, не в каждом сообщении.` : '',
     `Текущие дата и время: ${now.toLocaleString('ru-RU')}. Операционная система пользователя: ${osName}.`,
     '',

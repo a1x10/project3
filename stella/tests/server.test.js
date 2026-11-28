@@ -101,7 +101,7 @@ describe('Stella Cloud: прокси и лимиты', () => {
     const { token } = (await register()).data;
     const r = await req('POST', '/api/chat/completions', { token, body: { model: 'openai/gpt-4o-mini', messages: [{ role: 'user', content: 'hi' }], stream: true } });
     expect(r.status).toBe(200);
-    expect(r.data).toContain('Привет от openai/gpt-4o-mini');
+    expect(r.data).toContain('Привет от openai/gpt-4o-mini'); // текст ответа не трогаем, только поле model
     const call = up.calls.find((c) => c.url.endsWith('/chat/completions'));
     expect(call.init.headers.Authorization).toBe('Bearer sk-or-SERVER');
     expect(JSON.parse(call.init.body).user).toMatch(/^u_/);
@@ -123,12 +123,30 @@ describe('Stella Cloud: прокси и лимиты', () => {
     expect(r.status).toBe(429);
     expect(r.data.error.code).toBe('quota');
   });
-  it('ограничение моделей по тарифу', async () => {
+  it('модель выбирает сервер: «stella» → модель тарифа, клиент не может подменить', async () => {
+    const t = await admin();
+    await req('PUT', '/api/admin/plans/free', { token: t, body: { model: 'deepseek/deepseek-chat' } });
+    const { token } = (await register()).data;
+    await req('POST', '/api/chat/completions', { token, body: { model: 'stella', messages: [] } });
+    expect(JSON.parse(up.calls.at(-1).init.body).model).toBe('deepseek/deepseek-chat');
+    await req('POST', '/api/chat/completions', { token, body: { model: 'openai/gpt-5-expensive', messages: [] } });
+    expect(JSON.parse(up.calls.at(-1).init.body).model).toBe('deepseek/deepseek-chat');
+  });
+  it('название модели не уходит в приложение', async () => {
+    const { token } = (await register()).data;
+    const r = await req('POST', '/api/chat/completions', { token, body: { model: 'stella', messages: [] } });
+    expect(r.data).not.toMatch(/"model":"(?!stella)/);
+  });
+  it('без FORCE_MODEL разрешённую модель можно выбрать', async () => {
+    await new Promise((r) => server.close(r));
+    await start({ forceModel: false });
     const t = await admin();
     await req('PUT', '/api/admin/plans/free', { token: t, body: { models: 'openai/*' } });
     const { token } = (await register()).data;
-    expect((await req('POST', '/api/chat/completions', { token, body: { model: 'anthropic/claude-x', messages: [] } })).status).toBe(403);
-    expect((await req('POST', '/api/chat/completions', { token, body: { model: 'openai/gpt-4o-mini', messages: [] } })).status).toBe(200);
+    await req('POST', '/api/chat/completions', { token, body: { model: 'anthropic/claude-x', messages: [] } });
+    expect(JSON.parse(up.calls.at(-1).init.body).model).toBe('openai/gpt-4o-mini');
+    await req('POST', '/api/chat/completions', { token, body: { model: 'openai/gpt-4o', messages: [] } });
+    expect(JSON.parse(up.calls.at(-1).init.body).model).toBe('openai/gpt-4o');
     const models = (await req('GET', '/api/models', { token })).data.data.map((m) => m.id);
     expect(models).toEqual(['openai/gpt-4o-mini']);
   });

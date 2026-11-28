@@ -73,7 +73,7 @@ export class ChatView {
     $('#hero-pre').textContent = p.id === 'mark' ? 'твой' : 'твоя';
     $('#hero-name').textContent = p.name;
     this.els.input.title = 'Enter — отправить, Shift+Enter — новая строка, / — команды';
-    this.els.sub.textContent = this.ctx.settings.model || '';
+    this.els.sub.textContent = 'Stella AI';
   }
 
   async init() {

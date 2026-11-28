@@ -80,7 +80,7 @@ async function gameComment() {
   const c = aiConn();
   if (!c.apiKey) return;
   const shot = await captureScreen(0);
-  const r = await llm.streamChat({ apiKey: c.apiKey, baseUrl: c.baseUrl, provider: c.provider, model: c.s.model, maxTokens: 80, temperature: 1,
+  const r = await llm.streamChat({ apiKey: c.apiKey, baseUrl: c.baseUrl, provider: c.provider, model: c.model, maxTokens: 80, temperature: 1,
     messages: [{ role: 'system', content: buildSystemPrompt({ persona: c.s.persona, computerControl: false }) },
       { role: 'user', content: [{ type: 'text', text: 'Ты стоишь рядом и смотришь, как пользователь играет (скриншот экрана). Коротко прокомментируй происходящее (до 12 слов): поддержи, пошути или подскажи. Начни с тега эмоции.' }, { type: 'image_url', image_url: { url: shot.dataUrl } }] }] });
   if (r.content) send('assistant:say', { text: r.content });
@@ -102,7 +102,7 @@ async function runGameAgent({ goal, windowTitle, maxSteps = 40 }) {
   try {
     if (windowTitle) await executor.execute('focus_window', { title: windowTitle });
     const result = await llm.runAgent({
-      apiKey: c.apiKey, baseUrl: c.baseUrl, provider: c.provider, model: c.s.model, temperature: 0.4, maxTokens: 400, maxSteps: Math.min(200, Math.max(5, maxSteps)),
+      apiKey: c.apiKey, baseUrl: c.baseUrl, provider: c.provider, model: c.model, temperature: 0.4, maxTokens: 400, maxSteps: Math.min(200, Math.max(5, maxSteps)),
       systemPrompt: sys, history: [{ role: 'user', content: `Начинай играть. Цель: ${goal}` }], tools, signal: game.agentAbort.signal,
       executeTool: async ({ name, args }) => {
         const res = await executor.execute(name, args); // действия в игре одобрены запуском режима
@@ -133,8 +133,9 @@ function initStore() {
 /** Куда отправлять запросы ИИ: свой ключ или сервер Stella Cloud. */
 function aiConn() {
   const s = store.getSettings();
-  if (s.cloudEnabled && s.cloudToken && s.cloudUrl) return { apiKey: s.cloudToken, baseUrl: s.cloudUrl.replace(/\/$/, '') + '/api', provider: 'cloud', cloud: true, s };
-  return { apiKey: s.openrouterKey, baseUrl: undefined, provider: 'openrouter', cloud: false, s };
+  // в облаке модель выбирает сервер (по тарифу), приложение просит просто «stella»
+  if (s.cloudEnabled && s.cloudToken && s.cloudUrl) return { apiKey: s.cloudToken, baseUrl: s.cloudUrl.replace(/\/$/, '') + '/api', provider: 'cloud', cloud: true, model: 'stella', s };
+  return { apiKey: s.openrouterKey, baseUrl: undefined, provider: 'openrouter', cloud: false, model: s.model, s };
 }
 
 function defaultCloudUrl() {
@@ -378,7 +379,7 @@ function registerIpc() {
     try {
       const conn = aiConn();
       const result = await llm.runAgent({
-        apiKey: conn.apiKey, baseUrl: conn.baseUrl, provider: conn.provider, model: s.model, temperature: s.temperature, maxTokens: s.maxTokens,
+        apiKey: conn.apiKey, baseUrl: conn.baseUrl, provider: conn.provider, model: conn.model, temperature: s.temperature, maxTokens: s.maxTokens,
         systemPrompt, history, tools: s.computerControl ? TOOL_DEFS.filter((t) => s.agentsEnabled || t.function.name !== 'agent_task') : TOOL_DEFS.filter((t) => ['play_animation', 'remember_fact', 'get_datetime', 'set_timer'].includes(t.function.name)),
         signal: currentAbort.signal,
         executeTool: executeToolWithPolicy,
@@ -400,7 +401,7 @@ function registerIpc() {
   handle('llm:models', () => { const c = aiConn(); return llm.listModels(c.cloud ? { baseUrl: c.baseUrl, apiKey: c.apiKey } : {}); });
   handle('llm:test', async () => {
     const c = aiConn();
-    const r = await llm.streamChat({ apiKey: c.apiKey, baseUrl: c.baseUrl, provider: c.provider, model: c.s.model, messages: [{ role: 'user', content: 'Ответь одним словом: работает?' }], maxTokens: 20, temperature: 0 });
+    const r = await llm.streamChat({ apiKey: c.apiKey, baseUrl: c.baseUrl, provider: c.provider, model: c.model, messages: [{ role: 'user', content: 'Ответь одним словом: работает?' }], maxTokens: 20, temperature: 0 });
     return r.content || '(пустой ответ)';
   });
   handle('llm:quick', async (_e, prompt) => {
@@ -409,7 +410,7 @@ function registerIpc() {
     if (!c.apiKey) return null;
     const acc = accounts.current();
     const content = typeof prompt === 'string' ? prompt : [{ type: 'text', text: prompt.text }, ...(prompt.image ? [{ type: 'image_url', image_url: { url: prompt.image } }] : [])];
-    const r = await llm.streamChat({ apiKey: c.apiKey, baseUrl: c.baseUrl, provider: c.provider, model: s.model, maxTokens: 120, temperature: 1,
+    const r = await llm.streamChat({ apiKey: c.apiKey, baseUrl: c.baseUrl, provider: c.provider, model: c.model, maxTokens: 120, temperature: 1,
       messages: [{ role: 'system', content: buildSystemPrompt({ persona: s.persona, userName: acc?.displayName, memories: store.getMemories(), computerControl: false }) }, { role: 'user', content }] });
     return r.content;
   });
@@ -443,6 +444,7 @@ function registerIpc() {
   handle('actions:clear', () => { store.clearActionLog(); return true; });
 
   // Stella Cloud
+  handle('cloud:default', () => defaultCloudUrl());
   handle('cloud:info', async () => {
     const s = store.getSettings();
     const url = s.cloudUrl || defaultCloudUrl();

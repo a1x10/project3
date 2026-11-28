@@ -16,13 +16,12 @@ export class AIPage {
   render() {
     const s = this.ctx.settings;
     const sections = this.tab === 'main' ? [
-      { id: 'general', icon: 'personality', label: 'Общие', html: `
-        ${select(s, 'provider', 'Провайдер ИИ', '', [['openrouter', 'OpenRouter']], 'wide')}
-        ${s.cloudActive ? block('☁ Stella Cloud', `Ты вошёл в Stella Cloud — ИИ работает через сервер, свой ключ не нужен. Управление: Настройки → Stella Cloud.`, '') : ''}
-        ${block('API Key', 'Свой ключ OpenRouter — <a href="https://openrouter.ai/keys" target="_blank">openrouter.ai/keys</a>. Не нужен, если ты в Stella Cloud.', keyField('or-key', s, s.hasOwnOpenrouterKey, 'sk-or-v1-…'))}
-        ${block('Модель', 'Название модели (например, openai/gpt-4o-mini, anthropic/claude-sonnet-4). Для управления ПК нужна модель с инструментами 🛠, для скриншотов — со зрением 👁.', `<div class="row"><input class="input" id="model-input" value="${escapeHtml(s.model)}" autocomplete="off"><button class="icon-btn" id="or-load" title="Список моделей">${icon('list')}</button></div><div class="model-list" id="model-list"></div>`)}
+      { id: 'general', icon: 'personality', label: 'Stella AI', html: `
+        ${s.cloudActive
+          ? block('☁ Stella AI через сервер', `Вход в Stella Cloud выполнен — ИИ, голос и распознавание работают через сервер, свои ключи не нужны. Аккаунт и тариф: Настройки → Stella Cloud.`, '')
+          : block('Подключение', 'Проще всего — войти в Stella Cloud (Настройки → Stella Cloud): ключи не нужны. Или вставь свой ключ OpenRouter — <a href="https://openrouter.ai/keys" target="_blank">openrouter.ai/keys</a>.', keyField('or-key', s, s.hasOwnOpenrouterKey, 'sk-or-v1-…'))}
         ${adv(range(s, 'temperature', 'Креативность', 'Выше — живее и неожиданнее, ниже — точнее.', 0, 1.5, 0.05) + range(s, 'maxTokens', 'Максимальная длина ответа', 'В токенах.', 200, 4000, 100))}
-        ${block('Проверить работоспособность', 'Отправить тестовый запрос с текущими настройками и проверить, работает ли провайдер.', `<button class="btn" id="or-test">${icon('check', 16)} Проверить работоспособность</button>`)}` },
+        ${block('Проверить работоспособность', 'Отправить тестовый запрос и проверить, что Stella AI отвечает.', `<button class="btn" id="or-test">${icon('check', 16)} Проверить работоспособность</button>`)}` },
       { id: 'computer', icon: 'cpu', label: 'Управление ПК', html: `${sw(s, 'computerControl', 'Разрешить ИИ управлять компьютером', 'Подробные права — во вкладке «Компьютер».')}` },
     ] : [
       { id: 'persona', icon: 'personality', label: 'Характер', html: `
@@ -35,40 +34,19 @@ export class AIPage {
     bindPersonaCards(this.root, this.ctx);
     const r = this.root;
     if (this.tab !== 'main') return;
-    const saveKey = async () => { const v = $('#or-key', r).value.trim(); if (!v) return; await this.ctx.updateSettings({ openrouterKey: v }); toast('Ключ сохранён', 'success'); this.render(); };
-    $('#or-key', r).addEventListener('change', saveKey);
-    $('#or-key-save', r).onclick = saveKey;
-    $('#or-key', r).addEventListener('keydown', (e) => { if (e.key === 'Enter') saveKey(); });
-    const mi = $('#model-input', r);
-    mi.addEventListener('input', () => this.models && this._renderModels(mi.value));
-    mi.addEventListener('change', () => this.ctx.updateSettings({ model: mi.value.trim() }));
-    mi.addEventListener('keydown', (e) => { if (e.key === 'Enter') { $('#model-list', r).classList.remove('show'); this.ctx.updateSettings({ model: mi.value.trim() }).then(() => toast('Модель сохранена', 'success')); } });
-    $('#or-load', r).onclick = () => this.loadModels();
+    const keyEl = $('#or-key', r);
+    if (keyEl) {
+      const saveKey = async () => { const v = keyEl.value.trim(); if (!v) return; await this.ctx.updateSettings({ openrouterKey: v }); toast('Ключ сохранён', 'success'); this.render(); };
+      keyEl.addEventListener('change', saveKey);
+      keyEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveKey(); });
+      $('#or-key-save', r).onclick = saveKey;
+    }
     $('#or-test', r).onclick = async (e) => {
       const b = e.currentTarget; b.disabled = true; b.textContent = 'Проверяю…';
-      try { const ans = await window.stella.invoke('llm:test'); toast(`Модель ответила: «${ans.slice(0, 60)}»`, 'success'); this.ctx.avatar.play('victory'); }
+      try { const ans = await window.stella.invoke('llm:test'); toast(`Stella AI ответила: «${ans.slice(0, 60)}»`, 'success'); this.ctx.avatar.play('victory'); }
       catch (err) { toast(err.message, 'error', 7000); }
       b.disabled = false; b.innerHTML = `${icon('check', 16)} Проверить работоспособность`;
     };
-  }
-  async loadModels() {
-    const ml = $('#model-list', this.root);
-    ml.innerHTML = '<div class="model-item">Загрузка…</div>'; ml.classList.add('show');
-    try { this.models = await window.stella.invoke('llm:models'); this._renderModels(''); }
-    catch (e) { ml.innerHTML = `<div class="model-item">${escapeHtml(e.message)}</div>`; }
-  }
-  _renderModels(q) {
-    const ml = $('#model-list', this.root);
-    const query = String(q || '').toLowerCase();
-    const list = this.models.filter((m) => !query || m.id.toLowerCase().includes(query) || m.name.toLowerCase().includes(query)).sort((a, b) => (b.tools - a.tools) || a.id.localeCompare(b.id)).slice(0, 100);
-    ml.innerHTML = '';
-    for (const m of list) {
-      const it = h(`<div class="model-item"><span class="mid">${escapeHtml(m.id)}</span>${m.tools ? '<span title="Инструменты">🛠</span>' : ''}${m.vision ? '<span title="Зрение">👁</span>' : ''}<span class="price">${m.free ? 'бесплатно' : `$${m.promptPrice.toFixed(2)} / $${m.completionPrice.toFixed(2)}`}</span></div>`);
-      it.onclick = () => { $('#model-input', this.root).value = m.id; ml.classList.remove('show'); this.ctx.updateSettings({ model: m.id }).then(() => toast('Модель: ' + m.id, 'success')); };
-      ml.appendChild(it);
-    }
-    if (!list.length) ml.innerHTML = '<div class="model-item">Ничего не найдено — введи id вручную и нажми Enter</div>';
-    ml.classList.add('show');
   }
 }
 
@@ -89,7 +67,7 @@ export class VoicePage {
     const sections = this.tab === 'tts' ? [
       { id: 'tts', icon: 'volume', label: 'Синтез речи', html: `
         ${sw(s, 'ttsEnabled', 'Озвучивать ответы', 'Говорит вслух и шевелит губами в такт речи.')}
-        ${block('API Key ElevenLabs', 'Ключ: <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank">elevenlabs.io → API Keys</a>. Без ключа — системный голос.', keyField('el-key', s, s.hasOwnElevenlabsKey, 'sk_…'))}
+        ${s.cloudActive ? block('☁ Голос через Stella Cloud', 'Озвучка и распознавание идут через сервер — свой ключ ElevenLabs не нужен.', '') : block('API Key ElevenLabs', 'Ключ: <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank">elevenlabs.io → API Keys</a>. Не нужен, если ты в Stella Cloud. Без ключа — системный голос.', keyField('el-key', s, s.hasOwnElevenlabsKey, 'sk_…'))}
         ${select(s, 'elevenModel', 'Модель синтеза', '', EL_MODELS)}
         ${block('Голос Стеллы', '', voiceSel('voiceStella'))}
         ${block('Голос Марка', `<button class="btn sm" id="voices-load">${icon('refresh', 14)} Загрузить голоса из аккаунта</button> <span class="hint" id="el-usage"></span>`, voiceSel('voiceMark'))}
@@ -110,11 +88,14 @@ export class VoicePage {
     bindKeys(this.root, this.ctx, (patch) => { if ('elevenModel' in patch) this.render(); });
     if (this.tab !== 'tts') { this.renderHeard(); window.removeEventListener('stella:heard', this._onHeard); this._onHeard = () => this.renderHeard(); window.addEventListener('stella:heard', this._onHeard); return; }
     const r = this.root;
-    const saveKey = async () => { const v = $('#el-key', r).value.trim(); if (!v) return; await this.ctx.updateSettings({ elevenlabsKey: v }); toast('Ключ сохранён', 'success'); this.render(); };
-    $('#el-key', r).addEventListener('change', saveKey);
-    $('#el-key-save', r).onclick = saveKey;
+    const elKey = $('#el-key', r);
+    if (elKey) {
+      const saveKey = async () => { const v = elKey.value.trim(); if (!v) return; await this.ctx.updateSettings({ elevenlabsKey: v }); toast('Ключ сохранён', 'success'); this.render(); };
+      elKey.addEventListener('change', saveKey);
+      elKey.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveKey(); });
+      $('#el-key-save', r).onclick = saveKey;
+    }
     $('#el-check', r).onclick = () => this.checkKey();
-    $('#el-key', r).addEventListener('keydown', (e) => { if (e.key === 'Enter') saveKey(); });
     $('#voices-load', r).onclick = () => this.loadVoices(false);
     $('#voice-test', r).onclick = () => { this.ctx.speaker.stop(); this.ctx.say(this.ctx.persona().id === 'mark' ? 'Привет! Я Марк. Так звучит мой голос.' : 'Привет! Я Стелла, и так звучит мой голос!', { emotion: 'happy', action: 'wave' }); };
     if (s.hasElevenlabsKey) this.loadVoices(true);

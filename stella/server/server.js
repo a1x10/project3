@@ -31,6 +31,7 @@ function createApp(opts = {}) {
     openrouterBase: opts.openrouterBase ?? process.env.OPENROUTER_BASE ?? 'https://openrouter.ai/api/v1',
     elevenBase: opts.elevenBase ?? process.env.ELEVENLABS_BASE ?? 'https://api.elevenlabs.io/v1',
     defaultModel: opts.defaultModel ?? process.env.DEFAULT_MODEL ?? 'openai/gpt-4o-mini',
+    forceModel: String(opts.forceModel ?? process.env.FORCE_MODEL ?? 'true') === 'true',
     openRegistration: String(opts.openRegistration ?? process.env.OPEN_REGISTRATION ?? 'true') === 'true',
     defaultPlan: opts.defaultPlan ?? process.env.DEFAULT_PLAN ?? 'free',
     ipRatePerMin: Number(opts.ipRatePerMin ?? process.env.IP_RATE_PER_MIN ?? 120),
@@ -134,8 +135,10 @@ function createApp(opts = {}) {
     const body = await readJson(req);
     const lim = limitsOf(u), use = usageOf(u);
     if (use.messagesToday >= lim.messagesPerDay) throw new HttpError(429, `Дневной лимит сообщений тарифа исчерпан (${lim.messagesPerDay}). Обновите подписку.`, { code: 'quota' });
-    const model = body.model || cfg.defaultModel;
-    if (!modelAllowed(u, model)) throw new HttpError(403, `Модель ${model} недоступна на вашем тарифе`);
+    // Модель выбирает сервер: «stella» (или пусто) → модель тарифа, иначе — модель по умолчанию.
+    const planModel = planOf(u).model || cfg.defaultModel;
+    let model = !body.model || body.model === 'stella' ? planModel : body.model;
+    if (cfg.forceModel || !modelAllowed(u, model)) model = planModel;
     if (!lim.tools) delete body.tools;
     if (!cfg.openrouterKey) throw new HttpError(503, 'На сервере не настроен ключ OpenRouter');
     const upstream = await cfg.fetch(cfg.openrouterBase + '/chat/completions', {
@@ -147,13 +150,22 @@ function createApp(opts = {}) {
     res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') || 'text/event-stream', 'Cache-Control': 'no-cache' });
     if (!upstream.body) { res.end(await upstream.text()); return; }
     const reader = upstream.body.getReader();
-    let tail = '';
+    const dec = new TextDecoder();
+    const hide = (t) => t.replace(/"model"\s*:\s*"[^"]*"/g, '"model":"stella"').replace(/"provider"\s*:\s*"[^"]*"/g, '"provider":"Stella"');
+    let tail = '', buf = '';
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
-      res.write(value);
-      tail = (tail + Buffer.from(value).toString('utf8')).slice(-4000);
+      buf += dec.decode(value, { stream: true }); // целые символы UTF-8
+      const cut = buf.lastIndexOf('\n');
+      if (cut < 0) continue;
+      const lines = buf.slice(0, cut + 1);
+      buf = buf.slice(cut + 1);
+      res.write(hide(lines)); // только целые строки SSE — имя модели не разрежется
+      tail = (tail + lines).slice(-4000);
     }
+    buf += dec.decode();
+    if (buf) { res.write(hide(buf)); tail = (tail + buf).slice(-4000); }
     res.end();
     const m = tail.match(/"total_tokens"\s*:\s*(\d+)/g);
     if (m) addUsage(u, 'totalTokens', Number(m.at(-1).match(/\d+/)[0]));
@@ -299,6 +311,7 @@ function createApp(opts = {}) {
     const num = (v, d) => (Number.isFinite(Number(v)) ? Math.max(0, Number(v)) : d);
     const old = db.data.plans[id] || {};
     db.data.plans[id] = { id, name: String(b.name || old.name || id), price: String(b.price ?? old.price ?? ''), color: String(b.color || old.color || '#8b5cf6'),
+      model: String(b.model ?? old.model ?? '').trim(),
       messagesPerDay: num(b.messagesPerDay, old.messagesPerDay ?? 30), ttsCharsPerMonth: num(b.ttsCharsPerMonth, old.ttsCharsPerMonth ?? 3000), sttPerDay: num(b.sttPerDay, old.sttPerDay ?? 20),
       models: Array.isArray(b.models) ? b.models : String(b.models ?? (old.models || ['*']).join(',')).split(/[\s,]+/).filter(Boolean), tools: b.tools ?? old.tools ?? true };
     db.save();

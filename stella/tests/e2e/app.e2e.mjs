@@ -59,6 +59,11 @@ try {
     await win.click('.persona-card[data-persona="stella"]');
     await win.waitForFunction(() => !window.__stella.avatar.vrm?.meta?.name?.startsWith('Mark'), null, { timeout: 60000 });
   });
+  await step('регистрация по умолчанию — через сервер (поле адреса)', async () => {
+    assert.ok(await win.$('#a-cloud'), 'поле сервера есть');
+    await win.click('#a-mode'); // основной сценарий — без сервера, со своими ключами
+    await win.waitForSelector('#a-cloud', { state: 'detached' });
+  });
   await step('валидация регистрации', async () => {
     await win.fill('#a-name', '');
     await win.fill('#a-user', 'x');
@@ -109,9 +114,7 @@ try {
     await win.fill('#or-key', 'sk-or-v1-test-key-1234567890');
     await win.press('#or-key', 'Enter');
     await win.waitForSelector('#page-ai .note.ok');
-    await win.fill('#model-input', 'mock/tool-model');
-    await win.press('#model-input', 'Enter');
-    await win.waitForFunction(() => window.__stella.settings.model === 'mock/tool-model');
+    assert.equal(await win.$('#model-input'), null, 'выбора модели больше нет');
     await shot('05-ai');
   });
   await step('чат: стриминг ответа, теги → анимация и эмоция', async () => {
@@ -359,6 +362,47 @@ try {
     await win.waitForSelector('#heard-log');
     assert.match(await win.textContent('#heard-log'), /открой ютуб.*нет имени/s);
     await shot('25-heard-log');
+  });
+  await step('друг: чистая установка, регистрация через сервер — без ключей', async () => {
+    const friendData = fs.mkdtempSync(path.join(os.tmpdir(), 'stella-friend-'));
+    const friend = await electron.launch({ executablePath: require('electron'), args: [ROOT, '--no-sandbox', ...(process.platform === 'linux' ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])], env: { ...process.env, STELLA_DATA_DIR: friendData } });
+    try {
+      const fw = await friend.firstWindow();
+      const ferr = []; fw.on('pageerror', (e) => ferr.push(e.message));
+      await fw.waitForSelector('#auth .auth-card', { timeout: 120000 });
+      await fw.fill('#a-name', 'Кент');
+      await fw.fill('#a-user', 'kent');
+      await fw.fill('#a-pass', 'kentpass1');
+      await fw.fill('#a-cloud', cloudUrl);
+      await fw.click('#a-go');
+      await fw.waitForSelector('#auth.hidden', { state: 'attached', timeout: 20000 });
+      assert.ok(cloudApp.db.data.users.some((u) => u.username === 'kent'), 'аккаунт создан на сервере');
+      const st = await fw.evaluate(() => window.stella.invoke('settings:get'));
+      assert.equal(st.cloudActive, true);
+      assert.equal(st.hasOwnOpenrouterKey, false);
+      // окно про агентов
+      await fw.waitForSelector('.modal-backdrop.show', { timeout: 15000 }).then(() => fw.click('.modal .btn:not(.primary)')).catch(() => {});
+      assert.equal((await fw.textContent('#chat-sub')).trim(), 'Stella AI');
+      const before = mock.requests.length;
+      await fw.fill('#input', 'Привет, я кент');
+      await fw.press('#input', 'Enter');
+      await fw.waitForFunction(() => !window.__stella.chat.busy && document.querySelectorAll('.msg.assistant').length > 0, null, { timeout: 30000 });
+      assert.match(await fw.textContent('.msg.assistant:last-child .bubble'), /Привет! Я Стелла/);
+      assert.equal(mock.requests.at(-1).model, 'openai/gpt-4o-mini', 'модель выбрал сервер');
+      assert.ok(mock.requests.length > before);
+      // во вкладке ИИ нет ни выбора модели, ни поля ключа
+      await fw.screenshot({ path: path.join(SHOTS, '26a-friend-chat.png') });
+      while (await fw.$('.modal-backdrop')) { await fw.keyboard.press('Escape'); await fw.waitForTimeout(300); }
+      await fw.click('.tab[data-tab="ai"]');
+      await fw.waitForSelector('#page-ai .panel');
+      assert.equal(await fw.$('#model-input'), null);
+      assert.equal(await fw.$('#or-key'), null);
+      assert.match(await fw.textContent('#page-ai'), /Stella AI через сервер/);
+      await fw.screenshot({ path: path.join(SHOTS, '26-friend-ai.png') });
+      await fw.click('.tab[data-tab="voice"]');
+      assert.equal(await fw.$('#el-key'), null);
+      assert.deepEqual(ferr, []);
+    } finally { await friend.close(); }
   });
   await step('нет ошибок JavaScript на странице', async () => assert.deepEqual(errors, []));
 } finally {
