@@ -1,0 +1,4 @@
+{ "cam": [0, 1.5, 0.7, 1.5], "list": [
+  { "side": "Left", "center": [509, 311], "open": [96, 50], "iris": [500, 312], "irisSize": [48, 48] },
+  { "side": "Right", "center": [296, 312], "open": [96, 50], "iris": [305, 312], "irisSize": [48, 48] }
+] }

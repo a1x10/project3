@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { CLIPS, clipPose, restPose, idleLayer, sitPose, SIT_SAFE, blendPoses, mergePoses, toVrm0, BONES, FINGERS } from './poses.js';
+import { CLIPS, clipPose, restPose, idleLayer, talkLayer, sitPose, SIT_SAFE, blendPoses, mergePoses, toVrm0, BONES, FINGERS } from './poses.js';
 import { ExpressionMixer, Blinker, EMOTION_GESTURE } from './expressions.js';
 import { LipSmoother, VISEMES } from '../core/lipsync.js';
 
@@ -218,7 +218,7 @@ export class Avatar {
   play(name, opts = {}) {
     if (this.posture === 'sit' && name in SIT_SAFE) { name = SIT_SAFE[name]; if (!name) return false; }
     if (!CLIPS[name]) return false;
-    const variant = name === 'dance' ? (opts.variant ?? Math.floor(Math.random() * 3)) : 0;
+    const variant = name === 'dance' ? (opts.variant ?? Math.floor(Math.random() * CLIPS.dance.variants.length)) : 0;
     const dur = name === 'dance' ? (opts.duration || 8) : CLIPS[name].duration;
     this.clip = { name, t: 0, variant, weight: 0, duration: dur, loop: !!opts.loop };
     this._emit('action', name);
@@ -309,6 +309,10 @@ export class Avatar {
       df = Math.atan2(Math.sin(df), Math.cos(df));
       this.facing += df * (1 - Math.exp(-dt * 8));
       this.vrm.scene.rotation.y = (this.isVrm0 ? Math.PI : 0) + this.facing;
+      // жесты руками во время речи
+      const talkOn = (this._speaking || 0) > 0.05 && !this.clip && this.posture !== 'sit' && !this.locomotion;
+      this.talkW = (this.talkW || 0) + ((talkOn ? 1 : 0) - (this.talkW || 0)) * (1 - Math.exp(-dt * (talkOn ? 3 : 1.5)));
+      if (this.talkW > 0.01) base = blendPoses(base, mergePoses(base, talkLayer(t)), this.talkW * Math.min(1, this.intensity));
       let pose = base;
       if (this.clip) {
         const c = this.clip;
@@ -332,12 +336,17 @@ export class Avatar {
       // глаза
       if (this.vrm.lookAt) {
         this.vrm.lookAt.autoUpdate = false;
-        this.vrm.lookAt.yaw = this.look.x * 18;
-        this.vrm.lookAt.pitch = this.look.y * 12;
+        // микро-саккады: глаза сами по себе перескакивают взглядом
+        const sc = this._sacc || (this._sacc = { x: 0, y: 0, tx: 0, ty: 0, next: 0 });
+        if (t > sc.next) { const big = Math.random() < 0.25; sc.tx = (Math.random() - 0.5) * (big ? 0.9 : 0.35); sc.ty = (Math.random() - 0.5) * (big ? 0.5 : 0.2); sc.next = t + 0.5 + Math.random() * 2.2; }
+        sc.x += (sc.tx - sc.x) * (1 - Math.exp(-dt * 25)); sc.y += (sc.ty - sc.y) * (1 - Math.exp(-dt * 25));
+        this.vrm.lookAt.yaw = Math.max(-20, Math.min(20, (this.look.x + sc.x) * 18));
+        this.vrm.lookAt.pitch = Math.max(-15, Math.min(15, (this.look.y + sc.y) * 12));
       }
       // лицо
       const mouth = this.lip.update(this.mouthTarget, dt);
       const speaking = Math.max(...VISEMES.map((k) => mouth[k]));
+      this._speaking = speaking;
       const emo = this.mixer.update(t, dt, speaking);
       for (const [k, v] of Object.entries(emo)) this._setExpr(k, v);
       for (const k of VISEMES) this._setExpr(k, mouth[k]);

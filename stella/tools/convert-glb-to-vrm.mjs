@@ -17,6 +17,7 @@ export const MESHY_BONES = {
   rightShoulder: 'RightShoulder', rightUpperArm: 'RightArm', rightLowerArm: 'RightForeArm', rightHand: 'RightHand',
   leftUpperLeg: 'LeftUpLeg', leftLowerLeg: 'LeftLeg', leftFoot: 'LeftFoot', leftToes: 'LeftToeBase',
   rightUpperLeg: 'RightUpLeg', rightLowerLeg: 'RightLeg', rightFoot: 'RightFoot', rightToes: 'RightToeBase',
+  leftEye: 'leftEye', rightEye: 'rightEye', // создаются конвертером (--eyes)
 };
 
 // своя модель проекта (сгенерирована через Higgsfield): разрешаем распространение
@@ -44,16 +45,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   await page.waitForFunction(() => window.ready);
   const info = await page.evaluate((o) => window.convert(o), {
     glb: '/__input.glb', height: Number(arg('height', 1.6)),
-    tpose: { LeftArm: 'LeftArm', LeftForeArm: 'LeftForeArm', LeftHand: 'LeftHand', RightArm: 'RightArm', RightForeArm: 'RightForeArm', RightHand: 'RightHand',
-      unbind: { to: 'Spine', near: Number(arg('unbind-near', 0.09)), far: Number(arg('unbind-far', 0.15)), segments: [['LeftShoulder', 'LeftArm'], ['LeftArm', 'LeftForeArm'], ['LeftForeArm', 'LeftHand'], ['LeftHand', 'LeftHand'], ['RightShoulder', 'RightArm'], ['RightArm', 'RightForeArm'], ['RightForeArm', 'RightHand'], ['RightHand', 'RightHand']] } },
+    tpose: process.argv.includes('--no-tpose') ? null : { LeftArm: 'LeftArm', LeftForeArm: 'LeftForeArm', LeftHand: 'LeftHand', RightArm: 'RightArm', RightForeArm: 'RightForeArm', RightHand: 'RightHand',
+      unbind: process.argv.includes('--no-unbind') ? null : { to: 'Spine', near: Number(arg('unbind-near', 0.09)), far: Number(arg('unbind-far', 0.15)), segments: [['LeftShoulder', 'LeftArm'], ['LeftArm', 'LeftForeArm'], ['LeftForeArm', 'LeftHand'], ['LeftHand', 'LeftHand'], ['RightShoulder', 'RightArm'], ['RightArm', 'RightForeArm'], ['RightForeArm', 'RightHand'], ['RightHand', 'RightHand']] } },
     mouth: { bone: 'Head', dy: Number(arg('mouth-dy', -0.07)), w: Number(arg('mouth-w', 0.018)), h: 0.003, curve: 0.006 },
+    eyes: arg('eyes') ? { bone: 'Head', cam: [0, 1.42, 0.7, 1.42], ...JSON.parse(fs.readFileSync(arg('eyes'), 'utf8')) } : null,
     probe: ['Head', 'LeftHand', 'RightHand', 'LeftFoot', 'neck'],
     views: JSON.parse(arg('views', '[[0, 0.85, 3.6, 0.8], [0, 1.42, 0.7, 1.42], [3.6, 0.85, 0, 0.8]]')),
   });
   await browser.close(); srv.close();
   const prev = arg('preview');
   if (prev) info.views.forEach((v, i) => fs.writeFileSync(`${prev}_${i}.png`, Buffer.from(v.split(',')[1], 'base64')));
-  console.log(JSON.stringify({ unbound: info.unbound, mouthHit: info.mouthHit, mouthZ: info.mouthZ, meshes: info.meshes, height: info.height, scale: info.scale, pos: info.pos }, null, 1));
+  console.log(JSON.stringify({ eyes: info.eyes, unbound: info.unbound, mouthHit: info.mouthHit, mouthZ: info.mouthZ, meshes: info.meshes, height: info.height, scale: info.scale, pos: info.pos }, null, 1));
   const { vrm, missing } = buildVrmFromGlb(Buffer.from(info.glb, 'base64'), { name: arg('name', 'Stella'), boneMap: MESHY_BONES, mouthTargets: info.mouthTargets, meta: OWN_META });
   if (missing.length) console.log('Не найдены кости:', missing);
   fs.writeFileSync(output, vrm);

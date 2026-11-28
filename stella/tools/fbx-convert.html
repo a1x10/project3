@@ -58,7 +58,7 @@ window.convert = async (opts) => {
           const ia = bones.findIndex((b) => b.name === a), bc = fbx.getObjectByName(c);
           if (ia < 0 || !bc) continue;
           const pa = new THREE.Vector3(), pc = new THREE.Vector3(); bones[ia].getWorldPosition(pa); bc.getWorldPosition(pc);
-          if (a === c) { const pp = new THREE.Vector3(); bones[ia].parent.getWorldPosition(pp); pc.copy(pa).add(pa.clone().sub(pp).normalize().multiplyScalar(0.16)); }
+          if (a === c) { const pp = new THREE.Vector3(); bones[ia].parent.getWorldPosition(pp); pc.copy(pa).add(pa.clone().sub(pp).normalize().multiplyScalar(U.handLen ?? 0.22)); }
           segs.set(ia, new THREE.Line3(pa, pc));
         }
         o.skeleton.update();
@@ -86,6 +86,26 @@ window.convert = async (opts) => {
       const d = new THREE.Vector3(x, 0, 0);
       align(opts.tpose[side + 'Arm'], opts.tpose[side + 'ForeArm'], d);
       align(opts.tpose[side + 'ForeArm'], opts.tpose[side + 'Hand'], d);
+      // кисть: направление «кость → центр вершин кисти» тоже выравниваем по руке
+      const hb = fbx.getObjectByName(opts.tpose[side + 'Hand']);
+      if (hb) {
+        const c = new THREE.Vector3(); let n = 0; const v = new THREE.Vector3();
+        fbx.traverse((o) => {
+          if (!o.isSkinnedMesh) return; o.skeleton.update();
+          const bi = o.skeleton.bones.indexOf(hb); if (bi < 0) return;
+          const si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight, pos = o.geometry.attributes.position;
+          for (let i = 0; i < pos.count; i++) for (let k = 0; k < 4; k++) if (si.getComponent(i, k) === bi && sw.getComponent(i, k) > 0.6) { v.fromBufferAttribute(pos, i); o.applyBoneTransform(i, v); v.applyMatrix4(o.matrixWorld); c.add(v); n++; }
+        });
+        if (n > 20) {
+          c.multiplyScalar(1 / n);
+          const pb = new THREE.Vector3(); hb.getWorldPosition(pb);
+          const dir = c.sub(pb).normalize();
+          const q = new THREE.Quaternion().setFromUnitVectors(dir, d);
+          const wq = new THREE.Quaternion(); hb.getWorldQuaternion(wq); const pq = new THREE.Quaternion(); hb.parent.getWorldQuaternion(pq);
+          hb.quaternion.copy(pq.invert().multiply(q).multiply(wq)); fbx.updateMatrixWorld(true);
+          info['hand' + side] = n;
+        }
+      }
     }
     fbx.traverse((o) => {
       if (!o.isSkinnedMesh) return;
@@ -158,6 +178,117 @@ window.convert = async (opts) => {
     m.position.set(0, y, zFace + 0.002);
     head.attach(m); // переводим в локальные координаты кости головы
     info.mouthTargets = names;
+  }
+  // Живые глаза поверх нарисованных: белок, радужка на «глазной» кости (двигается), веко и ресницы с морфами моргания
+  if (opts.eyes) {
+    const E = opts.eyes, head = fbx.getObjectByName(E.bone);
+    const meshes = []; fbx.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 50); cam.position.set(E.cam[0], E.cam[1], E.cam[2]); cam.lookAt(0, E.cam[3], 0); cam.updateMatrixWorld(true);
+    const ray = new THREE.Raycaster();
+    const cast = (px, py) => { ray.setFromCamera(new THREE.Vector2(px / 400 - 1, 1 - py / 400), cam); return ray.intersectObjects(meshes, false)[0]; };
+    const texCache = new Map();
+    const texel = (hit) => { // цвет текстуры в точке попадания
+      const map = hit?.object.material.map; if (!map || !hit.uv) return null;
+      let c = texCache.get(map);
+      if (!c) { const img = map.image, cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height; const g = cv.getContext('2d'); g.drawImage(img, 0, 0); c = { g, w: img.width, h: img.height }; texCache.set(map, c); }
+      const u = ((hit.uv.x % 1) + 1) % 1, v = ((hit.uv.y % 1) + 1) % 1;
+      const d = c.g.getImageData(Math.floor(u * (c.w - 1)), Math.floor((map.flipY ? 1 - v : v) * (c.h - 1)), 1, 1).data;
+      return new THREE.Color().setRGB(d[0] / 255, d[1] / 255, d[2] / 255, THREE.SRGBColorSpace);
+    };
+    const pick = (cands, fallback) => { for (const c of cands) if (c) return c; return new THREE.Color(fallback); };
+    const ROWS = 6, COLS = 18;
+    const lidNames = ['blink', 'blinkLeft', 'blinkRight', 'happy', 'relaxed', 'sad', 'angry', 'surprised'];
+    const lidAmt = { blink: 1, happy: 0.4, relaxed: 0.25, sad: 0.2, angry: 0.28, surprised: -0.15 };
+    const lid = { pos: [], idx: [], morph: lidNames.map(() => []) }, lash = { pos: [], idx: [], morph: lidNames.map(() => []) }, sclera = { pos: [], idx: [] };
+    info.eyes = [];
+    const grid = (G, cols, rows, vert) => { // vert(u in -1..1, v in 0..1) → { p:[x,y,z], d: { name: [dx,dy,dz] } }
+      const base = G.pos.length / 3;
+      for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
+        const r = vert((i / cols) * 2 - 1, j / rows); G.pos.push(...r.p);
+        if (G.morph) lidNames.forEach((n, k) => G.morph[k].push(...(r.d?.[n] || [0, 0, 0])));
+      }
+      for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const a = base + j * (cols + 1) + i; G.idx.push(a, a + 1, a + cols + 1, a + 1, a + cols + 2, a + cols + 1); }
+    };
+    for (const [k, eye] of E.list.entries()) {
+      const side = eye.side; // 'Left' (персонажа, +X) | 'Right'
+      const hit = cast(eye.center[0], eye.center[1]);
+      if (!hit) { info.eyes.push({ side, hit: false }); continue; }
+      const P = hit.point.clone();
+      const kpx = (2 * cam.position.distanceTo(P) * Math.tan(THREE.MathUtils.degToRad(15))) / 800;
+      const W = eye.open[0] * kpx, H = eye.open[1] * kpx, curve = E.curve ?? 0.006;
+      const top = (u) => (H / 2) * Math.pow(Math.max(0, 1 - u * u), 0.45) * (1 - 0.18 * u * (side === 'Left' ? -1 : 1));
+      const bot = (u) => -(H / 2) * Math.pow(Math.max(0, 1 - u * u), 0.7);
+      const zray = new THREE.Raycaster();
+      const surfZ = (x, y) => { // поверхность лица в точке (x, y): ближайшее к глазу пересечение
+        zray.set(new THREE.Vector3(x, y, P.z + 0.2), new THREE.Vector3(0, 0, -1));
+        const hs = zray.intersectObjects(meshes, false).filter((h) => Math.abs(h.point.z - P.z) < 0.03);
+        return hs.length ? hs.reduce((a, b) => (Math.abs(b.point.z - P.z) < Math.abs(a.point.z - P.z) ? b : a)).point.z : P.z - curve * ((x - P.x) / (W / 2)) ** 2;
+      };
+      const at = (u, y, dz) => { const x = P.x + (u * W) / 2, yy = P.y + y; return [x, yy, surfZ(x, yy) + dz]; };
+      // цвета из текстуры
+      const skinC = [texel(cast(eye.center[0], eye.center[1] + eye.open[1] * 0.95)), texel(cast(eye.center[0], eye.center[1] - eye.open[1] * 0.9)), texel(cast(400, eye.center[1] + eye.open[1] * 0.4)), texel(cast(eye.center[0], eye.center[1] + eye.open[1] * 1.3))].filter(Boolean);
+      const lum = (c) => 0.3 * c.r + 0.59 * c.g + 0.11 * c.b;
+      const skin = skinC.length ? skinC.sort((a, b) => lum(b) - lum(a))[0] : new THREE.Color(0xf2d6c8);
+      const lashC = pick([texel(cast(eye.center[0], eye.center[1] - eye.open[1] * 0.5 - 2))], 0x2a1a18);
+      const irisMid = eye.irisColor ? new THREE.Color(eye.irisColor) : pick([texel(cast(eye.iris[0] - eye.irisSize[0] * 0.22, eye.iris[1] + eye.irisSize[1] * 0.12)), texel(cast(eye.iris[0] + eye.irisSize[0] * 0.22, eye.iris[1] + eye.irisSize[1] * 0.12))], 0x5a7fb8);
+      const irisTop = irisMid.clone().multiplyScalar(0.55), irisBot = irisMid.clone().lerp(new THREE.Color(0xffffff), 0.3);
+      info.eyes.push({ side, hit: true, W: +W.toFixed(4), H: +H.toFixed(4), skin: skin.getHexString(), lash: lashC.getHexString(), irisTop: irisTop.getHexString(), irisBot: irisBot.getHexString() });
+      // белок
+      grid(sclera, COLS, ROWS, (u, v) => ({ p: at(u, bot(u) + (top(u) - bot(u)) * v, 0.0014) }));
+      // веко: тонкая полоска у верхнего края, при моргании опускается до нижнего
+      const own = side === 'Left' ? 'blinkLeft' : 'blinkRight';
+      grid(lid, COLS, ROWS, (u, v) => {
+        const yOpen = top(u) + 0.0012 * (1 - v), yClosed = top(u) + 0.002 + (bot(u) - 0.0008 - top(u) - 0.002) * v;
+        const d = {}; for (const n of lidNames) { const a = n === 'blink' || n === own ? 1 : (lidAmt[n] ?? 0); d[n] = [0, (yClosed - yOpen) * a, 0]; }
+        return { p: at(u * 1.06, yOpen, 0.0042), d };
+      });
+      grid(lash, COLS, 2, (u, w) => {
+        const t = 0.0017 * (1 - 0.6 * u * u), yOpen = top(u) + 0.0009 - w * t, yClosed = bot(u) + 0.0003 - w * t * 0.8;
+        const d = {}; for (const n of lidNames) { const a = n === 'blink' || n === own ? 1 : (lidAmt[n] ?? 0); d[n] = [0, (yClosed - yOpen) * a, 0]; }
+        return { p: at(u * 1.04, yOpen, 0.0046), d };
+      });
+      // радужка, зрачок, блик — на глазной кости за поверхностью (поворот = движение зрачка)
+      const ihit = cast(eye.iris[0], eye.iris[1]) || hit;
+      const IP = ihit.point.clone(); IP.z = P.z;
+      const bone = new THREE.Bone(); bone.name = side.toLowerCase() + 'Eye';
+      bone.position.set(IP.x, IP.y, P.z - 0.03); head.attach(bone);
+      const disc = (rx, ry, z, colTop, colBot, segs = 28) => {
+        const cz = surfZ(IP.x, IP.y), pos = [IP.x, IP.y, cz + z], col = [...colTop.clone().lerp(colBot, 0.5).toArray()], idx = [];
+        for (let i = 0; i <= segs; i++) { const a = (i / segs) * Math.PI * 2, x = Math.cos(a), y = Math.sin(a); pos.push(IP.x + x * rx, IP.y + y * ry, Math.max(surfZ(IP.x + x * rx, IP.y + y * ry), cz - 0.004) + z); col.push(...colBot.clone().lerp(colTop, (y + 1) / 2).toArray()); }
+        for (let i = 1; i <= segs; i++) idx.push(0, i, i + 1);
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+        return g;
+      };
+      const irx = (eye.irisSize[0] * kpx) / 2, iry = (eye.irisSize[1] * kpx) / 2;
+      const parts = [
+        [disc(irx, iry, 0.0022, irisTop, irisBot), 'iris'],
+        [disc(irx * 0.42, iry * 0.42, 0.0026, irisTop.clone().multiplyScalar(0.35), irisTop.clone().multiplyScalar(0.5)), 'pupil'],
+        [disc(irx * 0.25, iry * 0.22, 0.003, new THREE.Color(1, 1, 1), new THREE.Color(1, 1, 1), 16), 'highlight'],
+      ];
+      parts[2][0].translate(irx * 0.38 * (side === 'Left' ? 1 : -1), iry * 0.42, 0);
+      for (const [g, n] of parts) {
+        const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: n === 'highlight' ? 1 : 0.35, metalness: 0, emissive: n === 'highlight' ? 0xffffff : 0x000000, name: 'eye_' + n, side: THREE.DoubleSide }));
+        m.name = side + 'Eye_' + n; m.renderOrder = 2; bone.attach(m);
+      }
+      info.eyes[info.eyes.length - 1].lashColor = lashC;
+      info.eyes[info.eyes.length - 1].skinColor = skin;
+    }
+    const ok = info.eyes.filter((e) => e.hit);
+    if (ok.length) {
+      const avg = (key) => ok.reduce((c, e) => c.add(e[key].clone().multiplyScalar(1 / ok.length)), new THREE.Color(0, 0, 0));
+      const mk = (G, name, mat) => {
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(G.pos, 3)); g.setIndex(G.idx); g.computeVertexNormals();
+        if (G.morph) { g.morphAttributes.position = G.morph.map((d) => new THREE.Float32BufferAttribute(d, 3)); g.morphTargetsRelative = true; }
+        const m = new THREE.Mesh(g, mat); m.name = name; m.renderOrder = 1;
+        if (G.morph) { m.morphTargetDictionary = Object.fromEntries(lidNames.map((n, i) => [n, i])); m.morphTargetInfluences = lidNames.map(() => 0); }
+        head.attach(m);
+      };
+      mk(sclera, 'Sclera', new THREE.MeshStandardMaterial({ color: 0xfbfbff, roughness: 0.6, metalness: 0, name: 'sclera', side: THREE.DoubleSide }));
+      mk(lid, 'Eyelids', new THREE.MeshStandardMaterial({ color: avg('skinColor'), roughness: 0.85, metalness: 0, name: 'eyelid', side: THREE.DoubleSide }));
+      mk(lash, 'Lashes', new THREE.MeshStandardMaterial({ color: avg('lashColor').multiplyScalar(0.8), roughness: 0.7, metalness: 0, name: 'lashes', side: THREE.DoubleSide }));
+      info.lidTargets = lidNames;
+    }
+    for (const e of info.eyes) { delete e.lashColor; delete e.skinColor; }
   }
   const wp = (n) => { const b = fbx.getObjectByName(n); const v = new THREE.Vector3(); b.getWorldPosition(v); return v.toArray().map((x) => +x.toFixed(3)); };
   info.pos = Object.fromEntries(opts.probe.map((n) => [n, fbx.getObjectByName(n) ? wp(n) : null]));

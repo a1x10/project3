@@ -24,10 +24,17 @@ export const BONE_MAP = {
 };
 
 function expressionsFor(json, targets) {
-  const node = json.nodes.findIndex((n) => n.name === 'Mouth' && n.mesh !== undefined);
+  // все меши с именованными морфами (рот, веки, ресницы) → пресеты VRM
   const preset = {};
-  if (node < 0) return preset;
-  targets.forEach((t, i) => { preset[t] = { morphTargetBinds: [{ node, index: i, weight: 1 }], isBinary: false, overrideMouth: 'none', overrideBlink: 'none', overrideLookAt: 'none' }; });
+  json.nodes.forEach((n, node) => {
+    if (n.mesh === undefined) return;
+    const names = json.meshes[n.mesh].extras?.targetNames || (n.name === 'Mouth' ? targets : null);
+    if (!names) return;
+    names.forEach((t, index) => {
+      preset[t] ||= { morphTargetBinds: [], isBinary: false, overrideMouth: 'none', overrideBlink: 'none', overrideLookAt: 'none' };
+      preset[t].morphTargetBinds.push({ node, index, weight: 1 });
+    });
+  });
   return preset;
 }
 
@@ -53,6 +60,7 @@ export function buildVrmFromGlb(glbBuf, { name = 'Mark (Nick)', boneMap = BONE_M
     specVersion: '1.0',
     meta: { name, version: '1.0', authors: ['Imported via Stella converter'], licenseUrl: 'https://vrm.dev/licenses/1.0/', avatarPermission: 'onlyAuthor', commercialUsage: 'personalNonProfit', creditNotation: 'required', allowRedistribution: false, modification: 'prohibited', allowExcessivelyViolentUsage: false, allowExcessivelySexualUsage: false, allowPoliticalOrReligiousUsage: false, allowAntisocialOrHateUsage: false, ...meta },
     humanoid: { humanBones },
+    ...(humanBones.leftEye && humanBones.rightEye ? { lookAt: { type: 'bone', offsetFromHeadBone: [0, 0.06, 0.05], rangeMapHorizontalInner: { inputMaxValue: 20, outputScale: 14 }, rangeMapHorizontalOuter: { inputMaxValue: 20, outputScale: 14 }, rangeMapVerticalDown: { inputMaxValue: 15, outputScale: 9 }, rangeMapVerticalUp: { inputMaxValue: 15, outputScale: 9 } } } : {}),
     expressions: { preset: expressionsFor(json, mouthTargets) },
   } };
   // собираем GLB заново

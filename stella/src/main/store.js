@@ -45,7 +45,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   commandMatch: 'contains', // exact | contains
   // Аватар
   persona: 'stella',
-  markModel: 'nick', // nick | classic
+  markModel: 'new', // new (из Higgsfield) | nick | classic
   stellaModel: 'auto', // auto (оригинал, если есть) | new (из Higgsfield) | original
   avatarSide: 'right', // right | left
   customModelStella: '',
@@ -144,7 +144,7 @@ class Store {
     if ('maxTokens' in clean) clean.maxTokens = Math.round(clamp(clean.maxTokens, 64, 32000));
     if (clean.commandMatch && !['exact', 'contains'].includes(clean.commandMatch)) delete clean.commandMatch;
     if (clean.avatarSide && !['left', 'right'].includes(clean.avatarSide)) delete clean.avatarSide;
-    if (clean.markModel && !['nick', 'classic'].includes(clean.markModel)) delete clean.markModel;
+    if (clean.markModel && !['new', 'nick', 'classic'].includes(clean.markModel)) delete clean.markModel;
     if (clean.stellaModel && !['auto', 'new', 'original'].includes(clean.stellaModel)) delete clean.stellaModel;
     if ('commandTimeout' in clean) clean.commandTimeout = Math.round(clamp(clean.commandTimeout, 5, 600));
     Object.assign(this.data.settings, clean);

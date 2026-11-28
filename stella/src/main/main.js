@@ -552,7 +552,7 @@ function modelFile(persona) {
   const has = (f) => fs.existsSync(path.join(dir, f));
   // модели с ограниченной лицензией могут отсутствовать (не входят в публичный репозиторий) — берём доступную
   const order = persona === 'mark'
-    ? (s.markModel === 'classic' ? ['mark.vrm', 'nick.vrm'] : ['nick.vrm', 'mark.vrm'])
+    ? (s.markModel === 'classic' ? ['mark.vrm', 'mark-hf.vrm', 'nick.vrm'] : s.markModel === 'nick' ? ['nick.vrm', 'mark-hf.vrm', 'mark.vrm'] : ['mark-hf.vrm', 'nick.vrm', 'mark.vrm'])
     : (s.stellaModel === 'new' ? ['stella-hf.vrm', 'stella.vrm', 'mark.vrm'] : ['stella.vrm', 'stella-hf.vrm', 'mark.vrm']);
   return path.join(dir, order.find(has) || 'mark.vrm');
 }

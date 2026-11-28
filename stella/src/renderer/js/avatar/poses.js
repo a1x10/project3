@@ -126,7 +126,67 @@ function danceC(t) { // «робот» / рубленые движения
   return out;
 }
 
-const dance = { duration: 8, loop: false, variants: [danceA, danceB, danceC], fn: danceA };
+function danceD(t) { // «диско»: правая рука указывает вверх-вниз, левая на поясе
+  const beat = t * PI * 2 * 1.0, b = S(beat), up = (b + 1) / 2;
+  return {
+    hipsPos: [0.03 * b, -0.025 * Math.abs(S(beat * 2)), 0],
+    hips: [0, 0.1 * b, 0.1 * b], spine: [0.03, -0.08 * b, -0.06 * b], chest: [0, -0.05 * b, -0.04 * b],
+    head: [-0.06 * up, 0.12 * b, -0.08 * b],
+    rightUpperArm: [0, 0.25, 1.1 - 2.0 * up], rightLowerArm: [0, 0.15, -0.1 * up], rightHand: [0, 0, -0.2 * up],
+    leftUpperArm: [0, -0.45, -0.95], leftLowerArm: [0, -1.7, 0], leftHand: [0, 0, 0.3],
+    leftUpperLeg: [-0.18 * Math.max(0, b), 0, 0.04], rightUpperLeg: [-0.18 * Math.max(0, -b), 0, -0.04],
+    leftLowerLeg: [0.35 * Math.max(0, b), 0, 0], rightLowerLeg: [0.35 * Math.max(0, -b), 0, 0],
+  };
+}
+
+function danceE(t) { // «клубный»: кулаки качают перед собой, пружинящие колени
+  const beat = t * PI * 2 * 1.1, p = Math.abs(S(beat)), s2 = S(beat * 0.5);
+  return {
+    hipsPos: [0.02 * s2, -0.045 * p, 0],
+    hips: [0, 0.15 * s2, 0], spine: [0.1, -0.1 * s2, 0], chest: [0.05, -0.05 * s2, 0],
+    head: [0.15 * p - 0.05, 0.1 * s2, 0],
+    leftUpperArm: [0, -0.85, -0.55 + 0.55 * p], leftLowerArm: [0, -1.3 - 0.3 * p, 0], leftHand: [0, 0, -0.2],
+    rightUpperArm: [0, 0.85, 0.55 - 0.55 * (1 - p)], rightLowerArm: [0, 1.3 + 0.3 * (1 - p), 0], rightHand: [0, 0, 0.2],
+    leftUpperLeg: [-0.22 * p, 0, 0.05], rightUpperLeg: [-0.22 * p, 0, -0.05],
+    leftLowerLeg: [0.45 * p, 0, 0], rightLowerLeg: [0.45 * p, 0, 0], leftFoot: [-0.2 * p, 0, 0], rightFoot: [-0.2 * p, 0, 0],
+  };
+}
+
+function danceF(t) { // «волна»: руки в стороны, волна проходит от одной кисти к другой, шаги в сторону
+  const beat = t * PI * 2 * 0.8, step = S(beat * 0.5);
+  return {
+    hipsPos: [0.07 * step, -0.02 * Math.abs(S(beat)), 0],
+    hips: [0, 0, -0.08 * step], spine: [0, 0, 0.06 * step], chest: [0, 0.06 * S(beat), 0.04 * step],
+    head: [0, 0.1 * step, 0.1 * S(beat + 1)],
+    leftUpperArm: [0, 0, -0.15 + 0.3 * S(beat)], leftLowerArm: [0, 0, 0.6 * S(beat + 0.9)], leftHand: [0, 0, 0.7 * S(beat + 1.8)],
+    rightUpperArm: [0, 0, 0.15 - 0.3 * S(beat + 2.7)], rightLowerArm: [0, 0, -0.6 * S(beat + 3.6)], rightHand: [0, 0, -0.7 * S(beat + 4.5)],
+    leftUpperLeg: [0, 0, 0.08 + 0.06 * step], rightUpperLeg: [0, 0, -0.08 + 0.06 * step],
+  };
+}
+
+function danceG(t) { // хлопки над головой с подпрыгиванием
+  const beat = t * PI * 2 * 1.0, c = Math.pow(Math.abs(S(beat)), 3), hop = Math.abs(S(beat));
+  return {
+    hipsPos: [0, -0.04 * (1 - hop) + 0.01, 0],
+    spine: [-0.05, 0, 0.05 * S(beat * 0.5)], chest: [-0.05, 0, 0], head: [-0.15, 0.08 * S(beat * 0.5), 0],
+    leftUpperArm: [0, -0.3, 1.05 + 0.25 * c], leftLowerArm: [0, -0.4 - 0.5 * c, 0.3], leftHand: [0, 0, 0.2],
+    rightUpperArm: [0, 0.3, -1.05 - 0.25 * c], rightLowerArm: [0, 0.4 + 0.5 * c, -0.3], rightHand: [0, 0, -0.2],
+    leftUpperLeg: [-0.15 * (1 - hop), 0, 0.05], rightUpperLeg: [-0.15 * (1 - hop), 0, -0.05],
+    leftLowerLeg: [0.3 * (1 - hop), 0, 0], rightLowerLeg: [0.3 * (1 - hop), 0, 0],
+  };
+}
+
+const dance = { duration: 8, loop: false, variants: [danceA, danceB, danceC, danceD, danceE, danceF, danceG], fn: danceA };
+
+/** Жесты руками и лёгкие кивки, пока персонаж говорит (накладывается поверх позы покоя). */
+export function talkLayer(t) {
+  const a = S(t * 1.9), b = S(t * 1.3 + 1.2), c = S(t * 2.6 + 0.4), d = S(t * 0.7);
+  return {
+    rightUpperArm: [0, 0.45 + 0.15 * a, 1.0 + 0.07 * b], rightLowerArm: [0, 1.0 + 0.3 * c, 0], rightHand: [0, 0.2 * b, 0.15 * a],
+    leftUpperArm: [0, -0.3 - 0.12 * b, -1.1 - 0.05 * a], leftLowerArm: [0, -0.7 - 0.25 * S(t * 2.2 + 2), 0], leftHand: [0, -0.15 * a, -0.1 * c],
+    head: [0.03 * S(t * 3.1), 0.05 * d, 0.03 * b], chest: [0, 0.04 * d, 0], spine: [0.01 * c, 0, 0],
+  };
+}
 
 const nod = { duration: 1.3, loop: false, fn: (t) => ({ head: [0.22 * Math.max(0, S(t * PI * 3)), 0, 0], neck: [0.08 * Math.max(0, S(t * PI * 3)), 0, 0] }) };
 const shake = { duration: 1.4, loop: false, fn: (t) => ({ head: [0, 0.3 * S(t * PI * 4) * env(t, 1.4), 0], neck: [0, 0.1 * S(t * PI * 4), 0] }) };

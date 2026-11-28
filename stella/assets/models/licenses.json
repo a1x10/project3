@@ -31,5 +31,13 @@
     "redistribution": true,
     "commercial": true,
     "note": "Своя модель проекта: можно включать в публичный установщик."
+  },
+  "mark-hf.vrm": {
+    "author": "Stella Assistant (сгенерирована в Higgsfield: эскиз Nano Banana 2 → 3D Meshy 7 со скелетом, конвертер tools/convert-glb-to-vrm.mjs)",
+    "source": "Создана для проекта через аккаунт владельца Higgsfield (тариф Ultra)",
+    "license": "Права на сгенерированный контент — по условиям Higgsfield для платных тарифов",
+    "redistribution": true,
+    "commercial": true,
+    "note": "Своя модель проекта: можно включать в публичный установщик."
   }
 }

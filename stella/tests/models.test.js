@@ -92,16 +92,28 @@ describe('Файлы моделей в assets', () => {
   });
 });
 
-describe('Своя модель Стеллы (Higgsfield → VRM 1.0)', () => {
-  const { json } = parseGLB(fs.readFileSync(path.join(ROOT, 'assets/models/stella-hf.vrm')));
+for (const [file, name] of [['stella-hf.vrm', 'Stella'], ['mark-hf.vrm', 'Mark']]) describe(`Своя модель ${name} (Higgsfield → VRM 1.0)`, () => {
+  const { json } = parseGLB(fs.readFileSync(path.join(ROOT, 'assets/models', file)));
   const vrm = json.extensions.VRMC_vrm;
   it('VRM 1.0 со всеми обязательными костями', () => {
     expect(vrm.specVersion).toBe('1.0');
-    expect(vrm.meta.name).toBe('Stella');
+    expect(vrm.meta.name).toBe(name);
     for (const b of REQUIRED_VRM1) expect(json.nodes[vrm.humanoid.humanBones[b].node]).toBeDefined();
   });
   it('рот с визимами для липсинка', () => {
-    for (const v of ['aa', 'ih', 'ou', 'ee', 'oh']) expect(vrm.expressions.preset[v].morphTargetBinds.length).toBe(1);
+    for (const v of ['aa', 'ih', 'ou', 'ee', 'oh']) expect(vrm.expressions.preset[v].morphTargetBinds.length).toBeGreaterThanOrEqual(1);
+  });
+  it('моргает: blink, blinkLeft, blinkRight двигают веки и ресницы', () => {
+    for (const v of ['blink', 'blinkLeft', 'blinkRight']) {
+      const nodes = vrm.expressions.preset[v].morphTargetBinds.map((b) => json.nodes[b.node].name);
+      expect(nodes).toEqual(expect.arrayContaining(['Eyelids', 'Lashes']));
+    }
+  });
+  it('зрачки на глазных костях, взгляд через lookAt', () => {
+    expect(json.nodes[vrm.humanoid.humanBones.leftEye.node].name).toBe('leftEye');
+    expect(json.nodes[vrm.humanoid.humanBones.rightEye.node].name).toBe('rightEye');
+    expect(vrm.lookAt.type).toBe('bone');
+    expect(vrm.lookAt.rangeMapHorizontalOuter.outputScale).toBeGreaterThan(5);
   });
   it('распространять разрешено', () => { expect(vrm.meta.allowRedistribution).toBe(true); });
   it('кости Meshy сопоставлены гуманоиду VRM', async () => {
@@ -178,6 +190,7 @@ describe('Права на модели для релиза', async () => {
     const { allowed, blocked } = releaseModels(path.join(ROOT, 'assets/models'));
     expect(allowed).toContain('mark.vrm');
     expect(allowed).toContain('stella-hf.vrm');
+    expect(allowed).toContain('mark-hf.vrm');
     expect(allowed).not.toContain('stella.vrm');
     expect(allowed).not.toContain('nick.vrm');
     for (const b of blocked) expect(b.why.length).toBeGreaterThan(5);

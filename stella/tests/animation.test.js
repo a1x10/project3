@@ -18,10 +18,22 @@ describe('Клипы анимаций', () => {
       for (let t = 0; t <= c.duration; t += 0.1) for (const [k, v] of Object.entries(clipPose(name, t))) if (k !== 'hipsPos') for (const a of v) expect(Math.abs(a)).toBeLessThanOrEqual(Math.PI * 2 + 1e-6);
     });
   }
-  it('танец имеет 3 варианта, и они различаются', () => {
-    expect(CLIPS.dance.variants).toHaveLength(3);
-    const a = JSON.stringify(clipPose('dance', 1.3, 0)), b = JSON.stringify(clipPose('dance', 1.3, 1)), c = JSON.stringify(clipPose('dance', 1.3, 2));
-    expect(new Set([a, b, c]).size).toBe(3);
+  it('у танца 7 вариантов, и все различаются', () => {
+    const n = CLIPS.dance.variants.length;
+    expect(n).toBeGreaterThanOrEqual(7);
+    expect(new Set(Array.from({ length: n }, (_, v) => JSON.stringify(clipPose('dance', 1.3, v)))).size).toBe(n);
+  });
+  it('в каждом танце двигаются руки', () => {
+    for (let v = 0; v < CLIPS.dance.variants.length; v++) {
+      const a = clipPose('dance', 0.3, v), b = clipPose('dance', 0.55, v);
+      const moved = ['leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm'].some((k) => a[k] && b[k] && a[k].some((x, i) => Math.abs(x - b[k][i]) > 0.05));
+      expect(moved, `вариант ${v}`).toBe(true);
+    }
+  });
+  it('жесты во время речи: конечные числа, руки двигаются', async () => {
+    const { talkLayer } = await import('../src/renderer/js/avatar/poses.js');
+    for (let t = 0; t < 6; t += 0.13) expect(finitePose(talkLayer(t))).toBe(true);
+    expect(talkLayer(0.2).rightLowerArm[1]).not.toBeCloseTo(talkLayer(1.1).rightLowerArm[1], 2);
   });
   it('танец двигает бёдра (hipsPos)', () => expect(clipPose('dance', 0.4, 0).hipsPos).toBeDefined());
   it('прыжок поднимает персонажа в воздух', () => expect(clipPose('jump', 0.6).hipsPos[1]).toBeGreaterThan(0.1));
