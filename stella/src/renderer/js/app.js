@@ -249,6 +249,37 @@ function showSubtitle(text) {
   else subTimer = setTimeout(() => el.classList.remove('show'), 1200);
 }
 
+// ---------- тариф: пробный период / Pro ----------
+ctx.plan = null;
+async function refreshPlan() {
+  const chip = $('#sb-plan');
+  if (!ctx.settings.cloudActive) { chip.classList.remove('show'); ctx.plan = null; return; }
+  try {
+    const me = await window.stella.invoke('cloud:me');
+    ctx.plan = me;
+    const r = me.remaining || {};
+    chip.className = 'plan-chip show' + (r.unlimited ? ' pro' : (r.messages ?? 99) <= 5 ? ' low' : '');
+    chip.textContent = r.unlimited ? `★ ${me.planName} · безлимит` : `${me.planName} · 💬 ${r.messages ?? '∞'} · 🎙 ~${r.voiceMinutes ?? '∞'} мин${me.buyUrl ? ' · Купить Pro' : ''}`;
+    chip.title = r.unlimited ? 'Без ограничений' : 'Осталось сообщений и минут голоса. Нажми, чтобы купить Stella Pro';
+  } catch { chip.classList.remove('show'); }
+}
+function bindPlan() {
+  $('#sb-plan').onclick = () => {
+    const me = ctx.plan;
+    if (me?.buyUrl && !me.remaining?.unlimited) window.stella.invoke('app:openUrl', me.buyUrl);
+    else { switchTab('settings'); setTimeout(() => ctx.pages.settings.render('cloud'), 50); }
+  };
+  window.stella.on('chat:done', () => setTimeout(refreshPlan, 500));
+  window.stella.on('settings:changed', () => setTimeout(refreshPlan, 300));
+  ctx.onQuota = (extra) => {
+    ctx.avatar.setEmotion('sad', 6);
+    ctx.avatar.play('shrug');
+    ctx.bubble(ctx.persona().id === 'mark' ? 'Пробное время закончилось… Оформи Pro — и продолжим!' : 'Наше пробное время закончилось… Оформи Pro — и я снова с тобой! 💜');
+    refreshPlan();
+  };
+  setInterval(refreshPlan, 5 * 60000);
+}
+
 // ---------- что услышал микрофон ----------
 ctx.heard = [];
 function onHeard(h) {
@@ -391,7 +422,7 @@ async function main() {
     getSettings: () => ctx.settings,
     onState: (speaking) => setState(speaking ? 'speaking' : (ctx.chat?.busy ? 'thinking' : 'idle')),
     onSubtitle: showSubtitle,
-    onError: (m) => toast('Голос: ' + m, 'error', 6000),
+    onError: (m) => { if (/Пробный период|Лимит тарифа/.test(m) && ctx.plan?.buyUrl) toastActions(escapeHtml(m.replace(/^Stella Cloud:\s*/, '')), [{ label: ctx.plan.buyText || 'Купить Stella Pro', onClick: () => window.stella.invoke('app:openUrl', ctx.plan.buyUrl) }]); else toast('Голос: ' + m, 'error', 6000); },
   });
   ctx.listener = new Listener({
     getSettings: () => ctx.settings,
@@ -420,7 +451,7 @@ async function main() {
 
   bindChrome(); bindMenu(); bindMic(); bindConfirm(); bindGlobalEvents();
   ctx.perch = new Perch(ctx);
-  bindArBridge(); bindReality();
+  bindArBridge(); bindReality(); bindPlan();
   ctx.notify = (html, actions) => toastActions(html, actions);
   ctx.bubble = (t) => showSubtitle(t);
   attachEater(ctx, $('#avatar-layer'), $('#avatar-layer'));
@@ -434,6 +465,7 @@ async function main() {
   }
   await ctx.chat.init();
   refreshChrome();
+  refreshPlan();
   if (!ctx.settings.agentsPromptShown) setTimeout(offerAgents, 2500);
   const p = ctx.persona();
   const name = ctx.account?.displayName;

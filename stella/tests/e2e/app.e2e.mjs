@@ -29,6 +29,9 @@ const cloudApp = createApp({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'ste
 const cloud = http.createServer(cloudApp.handler);
 await new Promise((r) => cloud.listen(0, '127.0.0.1', r));
 const cloudUrl = `http://127.0.0.1:${cloud.address().port}`;
+cloudApp.db.data.config.buyUrl = 'https://example.com/my-profile';
+cloudApp.db.data.config.regPerIpPerDay = 0; // в тесте все с одного IP
+const solve = (q) => { const [, a, op, b] = q.match(/(\d+) ([+×]) (\d+)/); return String(op === '+' ? +a + +b : a * b); };
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stella-e2e-'));
 const app = await electron.launch({
   executablePath: require('electron'),
@@ -234,9 +237,15 @@ try {
     await win.waitForSelector('#cl-status.ok');
     await win.fill('#cl-user', 'cloudtester');
     await win.fill('#cl-pass', 'secret123');
+    await win.click('#cl-show-reg');
+    await win.waitForFunction(() => /\d/.test(document.querySelector('#cl-cap-q').textContent));
+    await win.fill('#cl-email', 'cloud@mail.ru');
+    await win.fill('#cl-pass2', 'secret123');
+    await win.fill('#cl-cap', solve(await win.textContent('#cl-cap-q')));
+    await win.check('#cl-terms');
     await win.click('#cl-register');
     await win.waitForSelector('.cloud-plan', { timeout: 15000 });
-    assert.match(await win.textContent('.cloud-plan'), /Stella Free/);
+    assert.match(await win.textContent('.cloud-plan'), /Пробный/);
     await shot('17-cloud');
     const before = mock.requests.length;
     await win.click('.tab[data-tab="home"]');
@@ -372,8 +381,21 @@ try {
       await fw.waitForSelector('#auth .auth-card', { timeout: 120000 });
       await fw.fill('#a-name', 'Кент');
       await fw.fill('#a-user', 'kent');
-      await fw.fill('#a-pass', 'kentpass1');
+      await fw.fill('#a-pass', 'Zvezda2026');
       await fw.fill('#a-cloud', cloudUrl);
+      await fw.press('#a-cloud', 'Tab');
+      await fw.waitForFunction(() => /\d/.test(document.querySelector('#a-cap-q').textContent), null, { timeout: 15000 });
+      assert.match(await fw.textContent('#a-trial'), /40 сообщений и ~25 мин голоса/);
+      // без почты и правил — не пускает
+      await fw.click('#a-go');
+      await fw.waitForFunction(() => /e-mail/.test(document.querySelector('#a-err').textContent));
+      await fw.fill('#a-email', 'kent@mail.ru');
+      await fw.fill('#a-pass2', 'Zvezda2026');
+      await fw.fill('#a-cap', solve(await fw.textContent('#a-cap-q')));
+      await fw.click('#a-go');
+      await fw.waitForFunction(() => /правила/.test(document.querySelector('#a-err').textContent));
+      await fw.check('#a-terms');
+      await fw.screenshot({ path: path.join(SHOTS, '25b-register-hard.png') });
       await fw.click('#a-go');
       await fw.waitForSelector('#auth.hidden', { state: 'attached', timeout: 20000 });
       assert.ok(cloudApp.db.data.users.some((u) => u.username === 'kent'), 'аккаунт создан на сервере');
@@ -401,6 +423,24 @@ try {
       await fw.screenshot({ path: path.join(SHOTS, '26-friend-ai.png') });
       await fw.click('.tab[data-tab="voice"]');
       assert.equal(await fw.$('#el-key'), null);
+      // счётчик пробного периода
+      await fw.click('.tab[data-tab="home"]');
+      await fw.waitForFunction(() => /💬 39/.test(document.querySelector('#sb-plan').textContent), null, { timeout: 10000 });
+      // пробный период закончился → предложение купить Pro
+      const kent = cloudApp.db.data.users.find((u) => u.username === 'kent');
+      cloudApp.db.data.usage[kent.id].totalMessages = 40;
+      await fw.fill('#input', 'ещё поболтаем?');
+      await fw.press('#input', 'Enter');
+      await fw.waitForSelector('.quota-card button', { timeout: 15000 });
+      assert.match(await fw.textContent('.quota-card'), /Пробный период закончился/);
+      await fw.waitForTimeout(600);
+      await fw.screenshot({ path: path.join(SHOTS, '27-trial-over.png') });
+      // админ выдаёт Pro — снова отвечает
+      kent.plan = 'pro';
+      await fw.fill('#input', 'а теперь?');
+      await fw.press('#input', 'Enter');
+      await fw.waitForFunction(() => !window.__stella.chat.busy && /Привет! Я Стелла/.test([...document.querySelectorAll('.msg.assistant .bubble')].pop().textContent), null, { timeout: 20000 });
+      await fw.waitForFunction(() => /безлимит/.test(document.querySelector('#sb-plan').textContent), null, { timeout: 10000 });
       assert.deepEqual(ferr, []);
     } finally { await friend.close(); }
   });

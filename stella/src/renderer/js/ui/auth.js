@@ -1,4 +1,4 @@
-import { $, $$, h, escapeHtml, toast } from './dom.js';
+import { $, $$, h, escapeHtml, toast, modal } from './dom.js';
 import { icon } from './icons.js';
 
 /** Экран регистрации/входа. Возвращает Promise<account>. */
@@ -23,9 +23,15 @@ export function showAuth(ctx, { mode = 'register' } = {}) {
           </div>
           <div class="field"><label>Как тебя зовут?</label><input class="input" id="a-name" placeholder="Например, Алекс" maxlength="40"></div>
           <div class="field"><label>Логин</label><input class="input" id="a-user" placeholder="alex" maxlength="32" autocomplete="username"></div>
-          <div class="field"><label>Email <span class="hint">необязательно</span></label><input class="input" id="a-email" placeholder="you@example.com" autocomplete="email"></div>
-          <div class="field"><label>Пароль ${useCloud ? '<span class="hint">от 6 символов</span>' : '<span class="hint">необязательно</span>'}</label><input class="input" type="password" id="a-pass" placeholder="${useCloud ? 'Нужен для входа на сервер' : 'Можно оставить пустым'}" autocomplete="new-password"></div>
-          ${useCloud ? `<div class="field"><label>Сервер Stella <span class="hint">ИИ и голос без ключей</span></label><input class="input" id="a-cloud" placeholder="http://адрес-сервера:8787" value="${escapeHtml(cloudUrl)}"></div>` : ''}
+          <div class="field"><label>Email ${useCloud ? '<span class="hint">обязательно</span>' : '<span class="hint">необязательно</span>'}</label><input class="input" id="a-email" placeholder="you@example.com" autocomplete="email"></div>
+          <div class="field"><label>Пароль ${useCloud ? '<span class="hint">8+ символов, буквы и цифры</span>' : '<span class="hint">необязательно</span>'}</label><input class="input" type="password" id="a-pass" placeholder="${useCloud ? 'Придумай надёжный пароль' : 'Можно оставить пустым'}" autocomplete="new-password"></div>
+          ${useCloud ? `
+          <div class="field"><label>Повтори пароль</label><input class="input" type="password" id="a-pass2" autocomplete="new-password"></div>
+          <div class="field"><label>Сервер Stella <span class="hint">ИИ и голос без ключей</span></label><input class="input" id="a-cloud" placeholder="http://адрес-сервера:8787" value="${escapeHtml(cloudUrl)}"></div>
+          <div class="field" id="a-cap-field"><label>Проверка, что ты не робот <a id="a-cap-new" class="hint" style="cursor:pointer">другой пример ↻</a></label><div class="captcha-row"><span class="q" id="a-cap-q">Укажи адрес сервера выше</span><input class="input" id="a-cap" inputmode="numeric" placeholder="Ответ"></div></div>
+          <input class="hp" id="a-website" tabindex="-1" autocomplete="off" aria-hidden="true">
+          <label class="terms-check"><input type="checkbox" id="a-terms"><span>Я принимаю <a id="a-terms-link">правила сервиса</a> и согласен на обработку данных</span></label>
+          <p class="hint" id="a-trial" style="margin:0 0 8px"></p>` : ''}
           <div class="auth-switch" style="margin:-4px 0 10px;text-align:left"><a id="a-mode">${useCloud ? 'Без сервера — у меня свои ключи' : 'Через сервер Stella (без своих ключей)'}</a></div>
           <div class="err" id="a-err"></div>
           <button class="btn primary" id="a-go" style="width:100%;padding:12px">${icon('sparkles', 16)} Начать</button>
@@ -41,6 +47,26 @@ export function showAuth(ctx, { mode = 'register' } = {}) {
           <button class="btn primary" id="a-go" style="width:100%;padding:12px">Войти</button>
           <div class="auth-switch">Нет аккаунта? <a id="a-switch">Создать</a></div>
         </div>`;
+      // капча и условия с сервера
+      let captchaId = '';
+      const loadCaptcha = async () => {
+        const url = ($('#a-cloud', root)?.value || '').trim();
+        const q = $('#a-cap-q', root); if (!q) return;
+        if (!/^https?:\/\//.test(url)) { q.textContent = 'Укажи адрес сервера выше'; return; }
+        try {
+          const cfg = await window.stella.invoke('cloud:config', url);
+          const tr = $('#a-trial', root);
+          if (tr && cfg.trial) tr.textContent = cfg.trial.unlimited ? '' : `🎁 Пробный период: ${cfg.trial.messages} сообщений и ~${cfg.trial.voiceMinutes} мин голоса бесплатно.`;
+          $('#a-terms-link', root).onclick = () => modal({ title: 'Правила сервиса', body: `<div style="white-space:pre-wrap;max-height:55vh;overflow:auto">${escapeHtml(cfg.terms || '')}</div>` });
+          if (cfg.captcha) { const c = await window.stella.invoke('cloud:captcha', url); captchaId = c.id; q.textContent = c.question; $('#a-cap', root).value = ''; }
+          else { $('#a-cap-field', root).style.display = 'none'; }
+        } catch (e) { q.textContent = 'Сервер недоступен: ' + e.message; }
+      };
+      if (mode === 'register' && useCloud) {
+        loadCaptcha();
+        $('#a-cloud', root).addEventListener('change', loadCaptcha);
+        $('#a-cap-new', root).onclick = loadCaptcha;
+      }
       const modeLink = $('#a-mode', root);
       if (modeLink) modeLink.onclick = () => { const c = $('#a-cloud', root); if (c) cloudUrl = c.value.trim(); useCloud = !useCloud; render(); };
       const sw = $('#a-switch', root);
@@ -62,11 +88,16 @@ export function showAuth(ctx, { mode = 'register' } = {}) {
             // сначала аккаунт на сервере: ключи ИИ и голоса живут там
             cloudUrl = ($('#a-cloud', root)?.value || '').trim();
             if (!cloudUrl) throw new Error('Укажи адрес сервера Stella (его даст владелец сервера) — или нажми «Без сервера»');
-            if (password.length < 6) throw new Error('Пароль для сервера — от 6 символов');
+            if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test($('#a-email', root).value.trim())) throw new Error('Укажи настоящий e-mail');
+            if (password.length < 8 || !/\p{L}/u.test(password) || !/\d/.test(password)) throw new Error('Пароль: минимум 8 символов, буквы и цифры');
+            if (password !== $('#a-pass2', root).value) throw new Error('Пароли не совпадают');
+            if (!$('#a-terms', root).checked) throw new Error('Нужно принять правила сервиса');
+            if (captchaId && !$('#a-cap', root).value.trim()) throw new Error('Реши проверочный пример');
             { const b = $('#a-go', root); b.disabled = true; b.textContent = 'Подключаюсь к серверу…'; }
-            try { await window.stella.invoke('cloud:auth', { url: cloudUrl, username, password, mode: 'register' }); }
+            try { await window.stella.invoke('cloud:auth', { url: cloudUrl, username, password, mode: 'register', email: $('#a-email', root).value.trim(), captchaId, captchaAnswer: $('#a-cap', root)?.value.trim(), acceptTerms: $('#a-terms', root).checked, website: $('#a-website', root)?.value || '' }); }
             catch (e) {
-              if (!/уже есть/i.test(e.message)) throw e;
+              if (/пример/i.test(e.message)) loadCaptcha(); // капча одноразовая — даём новую
+              if (!/пользователь уже есть/i.test(e.message)) throw e;
               await window.stella.invoke('cloud:auth', { url: cloudUrl, username, password, mode: 'login' }); // аккаунт на сервере уже был
             }
           }

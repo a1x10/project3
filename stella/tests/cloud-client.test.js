@@ -34,7 +34,9 @@ beforeAll(async () => {
   server = http.createServer(app.handler);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
-  token = (await (await fetch(base + '/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'client', password: 'secret1' }) })).json()).token;
+  const cap = await (await fetch(base + '/api/auth/captcha')).json();
+  const [, a, op, b] = cap.question.match(/(\d+) ([+×]) (\d+)/);
+  token = (await (await fetch(base + '/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'client', password: 'secret12', email: 'c@mail.ru', acceptTerms: true, captchaId: cap.id, captchaAnswer: op === '+' ? +a + +b : a * b }) })).json()).token;
 });
 afterAll(() => new Promise((r) => server.close(r)));
 

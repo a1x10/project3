@@ -456,3 +456,16 @@ body.reality .avatar-layer { left: 50% !important; right: auto !important; trans
 .food-item .t { flex: 1; min-width: 0; }
 .food-item .t b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .food-item .t small { color: var(--muted); font-weight: 500; }
+
+/* ---------- Пробный период и Pro ---------- */
+.quota-card { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; margin-top: 6px; padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 10%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.plan-chip { position: absolute; left: 50%; transform: translateX(calc(-50% + 190px)); display: none; align-items: center; gap: 6px; padding: 4px 11px; border: 0; border-radius: 10px; background: var(--glass); border: 1px solid var(--border); color: var(--muted); font-weight: 800; font-size: 12.5px; }
+.plan-chip.show { display: flex; }
+.plan-chip.low { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.plan-chip.pro { color: #b45309; }
+.captcha-row { display: flex; gap: 8px; align-items: center; }
+.captcha-row .q { flex: 1; padding: 12px 14px; border-radius: 14px; background: var(--inset); font-weight: 800; }
+.captcha-row input { width: 110px; flex: none; }
+.terms-check { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--muted); font-weight: 500; margin: 2px 0 8px; }
+.terms-check a { color: var(--text); text-decoration: underline; cursor: pointer; }
+.hp { position: absolute !important; left: -5000px !important; width: 1px; height: 1px; opacity: 0; }

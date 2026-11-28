@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { buildMark, BONES, MARK_EXPRESSIONS } from '../tools/generate-mark.mjs';
 import { parseGLB } from '../tools/glb-writer.mjs';
@@ -151,4 +152,30 @@ describe.skipIf(!fs.existsSync(NICK))('Новая модель Марка (из 
     }
   });
   it('текстуры встроены', () => { expect(json.images.length).toBeGreaterThanOrEqual(2); expect(json.textures.length).toBeGreaterThanOrEqual(2); });
+});
+
+describe('Права на модели для релиза', async () => {
+  const { releaseModels } = await import('../tools/check-models.mjs');
+  it('в релиз идёт только своя модель Марка', () => {
+    const { allowed, blocked } = releaseModels(path.join(ROOT, 'assets/models'));
+    expect(allowed).toContain('mark.vrm');
+    expect(allowed).not.toContain('stella.vrm');
+    expect(allowed).not.toContain('nick.vrm');
+    for (const b of blocked) expect(b.why.length).toBeGreaterThan(5);
+  });
+  it('модель без записи о правах не попадает в релиз', () => {
+    const d = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'lic-'));
+    fs.writeFileSync(path.join(d, 'licenses.json'), JSON.stringify({ 'mine.vrm': { redistribution: true, commercial: true } }));
+    fs.writeFileSync(path.join(d, 'mine.vrm'), ''); fs.writeFileSync(path.join(d, 'random.vrm'), '');
+    const r = releaseModels(d);
+    expect(r.allowed).toEqual(['mine.vrm']);
+    expect(r.blocked[0]).toMatchObject({ file: 'random.vrm', why: expect.stringMatching(/неизвестны/) });
+  });
+  it('лицензия Стеллы в файле совпадает с записью', () => {
+    const lic = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/models/licenses.json'), 'utf8'));
+    if (!fs.existsSync(path.join(ROOT, 'assets/models/stella.vrm'))) return;
+    const { json } = parseGLB(fs.readFileSync(path.join(ROOT, 'assets/models/stella.vrm')));
+    expect(json.extensions.VRM.meta.otherLicenseUrl).toBe(lic['stella.vrm'].license);
+    expect(lic['stella.vrm'].redistribution).toBe(false);
+  });
 });

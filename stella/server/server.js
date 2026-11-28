@@ -33,13 +33,14 @@ function createApp(opts = {}) {
     defaultModel: opts.defaultModel ?? process.env.DEFAULT_MODEL ?? 'openai/gpt-4o-mini',
     forceModel: String(opts.forceModel ?? process.env.FORCE_MODEL ?? 'true') === 'true',
     openRegistration: String(opts.openRegistration ?? process.env.OPEN_REGISTRATION ?? 'true') === 'true',
-    defaultPlan: opts.defaultPlan ?? process.env.DEFAULT_PLAN ?? 'free',
+    defaultPlan: opts.defaultPlan ?? process.env.DEFAULT_PLAN ?? 'trial',
     ipRatePerMin: Number(opts.ipRatePerMin ?? process.env.IP_RATE_PER_MIN ?? 120),
     trustProxy: String(opts.trustProxy ?? process.env.TRUST_PROXY ?? 'false') === 'true',
     fetch: opts.fetch || fetch,
   };
   const db = opts.db || new DB(opts.dataDir || process.env.DATA_DIR || path.join(__dirname, 'data'));
   const adminSessions = new Map();
+  const captchas = new Map();
   const buckets = new Map();
 
   // ---------- утилиты ----------
@@ -69,7 +70,7 @@ function createApp(opts = {}) {
     const plan = planOf(u);
     return {
       id: u.id, username: u.username, email: u.email || '', plan: plan.id, planName: plan.name, planColor: plan.color, planExpiresAt: u.planExpiresAt || null,
-      createdAt: u.createdAt, banned: !!u.banned, ipLock: u.ipLock || [], limits: limitsOf(u), usage: usageOf(u), lastIp: u.lastIp || '', lastSeen: u.lastSeen || 0, notes: u.notes || '',
+      createdAt: u.createdAt, banned: !!u.banned, ipLock: u.ipLock || [], limits: limitsOf(u), usage: usageOf(u), remaining: remainingOf(u), bonus: u.bonus || {}, unlimited: !!limitsOf(u).unlimited, buyUrl: db.data.config.buyUrl, buyText: db.data.config.buyText, lastIp: u.lastIp || '', lastSeen: u.lastSeen || 0, notes: u.notes || '',
     };
   }
   function planOf(u) {
@@ -77,10 +78,42 @@ function createApp(opts = {}) {
     if (u.planExpiresAt && u.planExpiresAt < Date.now()) id = cfg.defaultPlan;
     return db.data.plans[id] || db.data.plans.free || Object.values(db.data.plans)[0];
   }
-  function limitsOf(u) { const p = planOf(u); return { messagesPerDay: p.messagesPerDay, ttsCharsPerMonth: p.ttsCharsPerMonth, sttPerDay: p.sttPerDay, models: p.models, tools: p.tools, ...(u.customLimits || {}) }; }
+  function limitsOf(u) {
+    const p = planOf(u);
+    const pick = (k) => (p[k] === undefined || p[k] === null || p[k] === '' ? undefined : Number(p[k]));
+    const l = { unlimited: !!p.unlimited, messagesPerDay: pick('messagesPerDay'), ttsCharsPerMonth: pick('ttsCharsPerMonth'), sttPerDay: pick('sttPerDay'),
+      messagesTotal: pick('messagesTotal'), ttsCharsTotal: pick('ttsCharsTotal'), sttTotal: pick('sttTotal'), models: p.models, tools: p.tools, ...(u.customLimits || {}) };
+    // бонусы от администратора добавляются к любому лимиту
+    const b = u.bonus || {};
+    for (const [k, add] of [['messagesTotal', b.messages], ['messagesPerDay', b.messages], ['ttsCharsTotal', b.tts], ['ttsCharsPerMonth', b.tts], ['sttTotal', b.stt], ['sttPerDay', b.stt]]) if (add && l[k] !== undefined) l[k] += add;
+    return l;
+  }
   function usageOf(u) {
     const d = db.data.usage[u.id] || {};
-    return { messagesToday: d['m:' + day()] || 0, ttsCharsMonth: d['t:' + month()] || 0, sttToday: d['s:' + day()] || 0, totalMessages: d.totalMessages || 0, totalTokens: d.totalTokens || 0 };
+    return { messagesToday: d['m:' + day()] || 0, ttsCharsMonth: d['t:' + month()] || 0, sttToday: d['s:' + day()] || 0, totalMessages: d.totalMessages || 0, totalTokens: d.totalTokens || 0, ttsTotal: d.ttsTotal || 0, sttTotal: d.sttTotal || 0 };
+  }
+  /** Остаток по каждому ресурсу (null — без ограничений). */
+  function remainingOf(u) {
+    const l = limitsOf(u), x = usageOf(u);
+    if (l.unlimited) return { unlimited: true, messages: null, tts: null, stt: null, voiceMinutes: null };
+    const rem = (total, used, daily, usedDaily) => (total !== undefined ? Math.max(0, total - used) : daily !== undefined ? Math.max(0, daily - usedDaily) : null);
+    const r = { unlimited: false, messages: rem(l.messagesTotal, x.totalMessages, l.messagesPerDay, x.messagesToday), tts: rem(l.ttsCharsTotal, x.ttsTotal, l.ttsCharsPerMonth, x.ttsCharsMonth), stt: rem(l.sttTotal, x.sttTotal, l.sttPerDay, x.sttToday) };
+    r.voiceMinutes = r.tts === null ? null : Math.floor(r.tts / 900);
+    r.trial = l.messagesTotal !== undefined;
+    return r;
+  }
+  function quotaError(u, what) {
+    const r = remainingOf(u), c = db.data.config;
+    const text = r.trial
+      ? `Пробный период закончился (${what}). Чтобы общаться без ограничений, оформите Stella Pro.`
+      : `Лимит тарифа исчерпан (${what}). Оформите Stella Pro — без ограничений.`;
+    return new HttpError(429, text, { code: 'quota', buyUrl: c.buyUrl, buyText: c.buyText });
+  }
+  /** Проверить, хватает ли ресурса: kind = messages | tts | stt. */
+  function checkQuota(u, kind, amount = 1) {
+    const r = remainingOf(u);
+    if (r.unlimited || r[kind] === null) return;
+    if (r[kind] < amount) throw quotaError(u, { messages: 'сообщения закончились', tts: 'минуты голоса закончились', stt: 'распознавание речи закончилось' }[kind]);
   }
   function addUsage(u, key, n) {
     const d = (db.data.usage[u.id] ||= {});
@@ -118,10 +151,17 @@ function createApp(opts = {}) {
     return t;
   }
   function validName(n) { if (!/^[\p{L}\p{N}_.-]{2,32}$/u.test(String(n || ''))) throw new HttpError(400, 'Логин: 2–32 символа (буквы, цифры, _ . -)'); return String(n); }
-  function createUser({ username, password, email, plan }, ip) {
+  function createUser({ username, password, email, plan }, ip, { strict = false } = {}) {
     validName(username);
     if (String(password || '').length < 6) throw new HttpError(400, 'Пароль должен быть не короче 6 символов');
     if (db.data.users.some((u) => u.username.toLowerCase() === String(username).toLowerCase())) throw new HttpError(409, 'Такой пользователь уже есть');
+    if (strict) {
+      const pw = String(password);
+      if (pw.length < 8 || !/[\p{L}]/u.test(pw) || !/\d/.test(pw)) throw new HttpError(400, 'Пароль: минимум 8 символов, буквы и цифры');
+      if (pw.toLowerCase().includes(String(username).toLowerCase())) throw new HttpError(400, 'Пароль не должен содержать логин');
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(String(email || ''))) throw new HttpError(400, 'Укажите настоящий e-mail');
+      if (db.data.users.some((u) => (u.email || '').toLowerCase() === String(email).toLowerCase())) throw new HttpError(409, 'Аккаунт с таким e-mail уже есть');
+    }
     const { salt, hash } = hashPw(password);
     const u = { id: 'u_' + crypto.randomBytes(6).toString('hex'), username, email: email || '', salt, hash, plan: plan || cfg.defaultPlan, createdAt: Date.now(), regIp: ip, ips: [ip] };
     db.data.users.push(u);
@@ -133,8 +173,8 @@ function createApp(opts = {}) {
   // ---------- прокси ----------
   async function proxyChat(req, res, u, ip) {
     const body = await readJson(req);
-    const lim = limitsOf(u), use = usageOf(u);
-    if (use.messagesToday >= lim.messagesPerDay) throw new HttpError(429, `Дневной лимит сообщений тарифа исчерпан (${lim.messagesPerDay}). Обновите подписку.`, { code: 'quota' });
+    const lim = limitsOf(u);
+    checkQuota(u, 'messages', 1);
     // Модель выбирает сервер: «stella» (или пусто) → модель тарифа, иначе — модель по умолчанию.
     const planModel = planOf(u).model || cfg.defaultModel;
     let model = !body.model || body.model === 'stella' ? planModel : body.model;
@@ -175,8 +215,7 @@ function createApp(opts = {}) {
   async function proxyTts(req, res, u) {
     const body = await readJson(req);
     const text = String(body.text || '').slice(0, 5000);
-    const lim = limitsOf(u), use = usageOf(u);
-    if (use.ttsCharsMonth + text.length > lim.ttsCharsPerMonth) throw new HttpError(429, `Лимит озвучки на месяц исчерпан (${lim.ttsCharsPerMonth} символов)`, { code: 'quota' });
+    checkQuota(u, 'tts', text.length);
     if (!cfg.elevenKey) throw new HttpError(503, 'На сервере не настроен ключ ElevenLabs');
     const up = await cfg.fetch(`${cfg.elevenBase}/text-to-speech/${encodeURIComponent(body.voiceId || '21m00Tcm4TlvDq8ikWAM')}?output_format=mp3_44100_128`, {
       method: 'POST', headers: { 'xi-api-key': cfg.elevenKey, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
@@ -184,19 +223,18 @@ function createApp(opts = {}) {
     });
     if (!up.ok) throw new HttpError(up.status, 'ElevenLabs: ' + (await up.text()).slice(0, 200));
     const buf = Buffer.from(await up.arrayBuffer());
-    addUsage(u, 't:' + month(), text.length);
+    addUsage(u, 't:' + month(), text.length); addUsage(u, 'ttsTotal', text.length);
     res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': buf.length });
     res.end(buf);
   }
 
   async function proxyStt(req, res, u) {
-    const lim = limitsOf(u), use = usageOf(u);
-    if (use.sttToday >= lim.sttPerDay) throw new HttpError(429, 'Дневной лимит распознавания речи исчерпан', { code: 'quota' });
+    checkQuota(u, 'stt', 1);
     if (!cfg.elevenKey) throw new HttpError(503, 'На сервере не настроен ключ ElevenLabs');
     const raw = await readBody(req, 20 * 1024 * 1024);
     const up = await cfg.fetch(`${cfg.elevenBase}/speech-to-text`, { method: 'POST', headers: { 'xi-api-key': cfg.elevenKey, 'Content-Type': req.headers['content-type'] }, body: raw });
     const txt = await up.text();
-    if (up.ok) addUsage(u, 's:' + day(), 1);
+    if (up.ok) { addUsage(u, 's:' + day(), 1); addUsage(u, 'sttTotal', 1); }
     res.writeHead(up.status, { 'Content-Type': 'application/json' });
     res.end(txt);
   }
@@ -206,11 +244,34 @@ function createApp(opts = {}) {
   const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
 
   route('GET', '/api/health', () => ({ ok: true, name: 'Stella Cloud', version: '1.0.0', openRegistration: cfg.openRegistration, ai: !!cfg.openrouterKey, voice: !!cfg.elevenKey }));
-  route('GET', '/api/plans', () => Object.values(db.data.plans).map(({ id, name, price, messagesPerDay, ttsCharsPerMonth, sttPerDay, color }) => ({ id, name, price, messagesPerDay, ttsCharsPerMonth, sttPerDay, color })));
+  route('GET', '/api/plans', () => Object.values(db.data.plans).map(({ id, name, price, messagesPerDay, ttsCharsPerMonth, sttPerDay, messagesTotal, ttsCharsTotal, unlimited, color }) => ({ id, name, price, messagesPerDay, ttsCharsPerMonth, sttPerDay, messagesTotal, ttsCharsTotal, unlimited: !!unlimited, color })));
+  route('GET', '/api/config', () => {
+    const c = db.data.config, t = db.data.plans[cfg.defaultPlan] || {};
+    return { buyUrl: c.buyUrl, buyText: c.buyText, terms: c.terms, captcha: !!c.captcha, trial: { messages: t.messagesTotal ?? t.messagesPerDay ?? null, voiceMinutes: t.ttsCharsTotal ? Math.floor(t.ttsCharsTotal / 900) : null, unlimited: !!t.unlimited } };
+  });
+  route('GET', '/api/auth/captcha', () => {
+    const a = 2 + crypto.randomInt(9), b = 2 + crypto.randomInt(9), op = crypto.randomInt(2) ? '+' : '×';
+    const id = token();
+    captchas.set(id, { answer: op === '+' ? a + b : a * b, exp: Date.now() + 10 * 60000 });
+    if (captchas.size > 5000) for (const [k, v] of captchas) if (v.exp < Date.now()) captchas.delete(k);
+    return { id, question: `Сколько будет ${a} ${op} ${b}?` };
+  });
   route('POST', '/api/auth/register', async (req, res, ctx) => {
     if (!cfg.openRegistration) throw new HttpError(403, 'Регистрация закрыта — обратитесь к администратору');
     const b = await readJson(req);
-    const u = createUser({ username: b.username, password: b.password, email: b.email }, ctx.ip);
+    const c = db.data.config;
+    if (b.website) throw new HttpError(400, 'Ошибка регистрации'); // ловушка для ботов: поле скрыто от людей
+    if (!b.acceptTerms) throw new HttpError(400, 'Нужно принять правила сервиса');
+    if (c.captcha) {
+      const cap = captchas.get(String(b.captchaId || ''));
+      captchas.delete(String(b.captchaId || ''));
+      if (!cap || cap.exp < Date.now()) throw new HttpError(400, 'Проверочный пример устарел — обнови его', { code: 'captcha' });
+      if (Number(b.captchaAnswer) !== cap.answer) throw new HttpError(400, 'Неверный ответ на проверочный пример', { code: 'captcha' });
+    }
+    const today = day();
+    const fromIp = db.data.users.filter((x) => x.regIp === ctx.ip && day(x.createdAt) === today).length;
+    if (c.regPerIpPerDay > 0 && fromIp >= c.regPerIpPerDay) throw new HttpError(429, 'С этого IP сегодня уже зарегистрировано слишком много аккаунтов');
+    const u = createUser({ username: b.username, password: b.password, email: b.email }, ctx.ip, { strict: true });
     return { token: newSession(u, ctx.ip), user: publicUser(u) };
   });
   route('POST', '/api/auth/login', async (req, res, ctx) => {
@@ -289,6 +350,8 @@ function createApp(opts = {}) {
     if (b.customLimits !== undefined) u.customLimits = b.customLimits && typeof b.customLimits === 'object' ? b.customLimits : undefined;
     if (b.password) { const { salt, hash } = hashPw(b.password); u.salt = salt; u.hash = hash; db.data.sessions = db.data.sessions.filter((s) => s.userId !== u.id); }
     if (b.resetUsage) delete db.data.usage[u.id];
+    if (b.addBonus) { u.bonus ||= {}; for (const k of ['messages', 'tts', 'stt']) if (b.addBonus[k]) u.bonus[k] = Math.max(0, (u.bonus[k] || 0) + Number(b.addBonus[k])); }
+    if (b.setBonus) u.bonus = { messages: Math.max(0, Number(b.setBonus.messages) || 0), tts: Math.max(0, Number(b.setBonus.tts) || 0), stt: Math.max(0, Number(b.setBonus.stt) || 0) };
     db.log('admin_update', { user: u.username, ip: ctx.ip, fields: Object.keys(b) });
     db.save();
     return publicUser(u);
@@ -302,6 +365,18 @@ function createApp(opts = {}) {
     db.save();
     return { ok: before !== db.data.users.length };
   });
+  route('GET', '/api/admin/config', (req) => { authAdmin(req); return db.data.config; });
+  route('PUT', '/api/admin/config', async (req) => {
+    authAdmin(req);
+    const b = await readJson(req), c = db.data.config;
+    if (b.buyUrl !== undefined) { const v = String(b.buyUrl).trim(); if (v && !/^https?:\/\//.test(v)) throw new HttpError(400, 'Ссылка должна начинаться с http:// или https://'); c.buyUrl = v; }
+    if (b.buyText !== undefined) c.buyText = String(b.buyText).slice(0, 60) || 'Купить Stella Pro';
+    if (b.terms !== undefined) c.terms = String(b.terms).slice(0, 20000);
+    if (b.regPerIpPerDay !== undefined) c.regPerIpPerDay = Math.max(0, Number(b.regPerIpPerDay) || 0);
+    if (b.captcha !== undefined) c.captcha = !!b.captcha;
+    db.save();
+    return c;
+  });
   route('GET', '/api/admin/plans', (req) => { authAdmin(req); return db.data.plans; });
   route('PUT', '/api/admin/plans/:id', async (req, res, ctx) => {
     authAdmin(req);
@@ -312,6 +387,10 @@ function createApp(opts = {}) {
     const old = db.data.plans[id] || {};
     db.data.plans[id] = { id, name: String(b.name || old.name || id), price: String(b.price ?? old.price ?? ''), color: String(b.color || old.color || '#8b5cf6'),
       model: String(b.model ?? old.model ?? '').trim(),
+      unlimited: b.unlimited !== undefined ? !!b.unlimited : !!old.unlimited,
+      messagesTotal: b.messagesTotal === '' ? undefined : b.messagesTotal !== undefined ? num(b.messagesTotal, 0) : old.messagesTotal,
+      ttsCharsTotal: b.ttsCharsTotal === '' ? undefined : b.ttsCharsTotal !== undefined ? num(b.ttsCharsTotal, 0) : old.ttsCharsTotal,
+      sttTotal: b.sttTotal === '' ? undefined : b.sttTotal !== undefined ? num(b.sttTotal, 0) : old.sttTotal,
       messagesPerDay: num(b.messagesPerDay, old.messagesPerDay ?? 30), ttsCharsPerMonth: num(b.ttsCharsPerMonth, old.ttsCharsPerMonth ?? 3000), sttPerDay: num(b.sttPerDay, old.sttPerDay ?? 20),
       models: Array.isArray(b.models) ? b.models : String(b.models ?? (old.models || ['*']).join(',')).split(/[\s,]+/).filter(Boolean), tools: b.tools ?? old.tools ?? true };
     db.save();
@@ -372,7 +451,7 @@ function createApp(opts = {}) {
     } catch (e) {
       const status = e.status || 500;
       if (status === 500) console.error(e);
-      if (!res.headersSent) send(res, status, { error: { message: e.message || 'Ошибка сервера', code: e.extra?.code } });
+      if (!res.headersSent) send(res, status, { error: { message: e.message || 'Ошибка сервера', code: e.extra?.code, buyUrl: e.extra?.buyUrl, buyText: e.extra?.buyText } });
       else res.end();
     }
   }

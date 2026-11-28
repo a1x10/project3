@@ -1,0 +1,27 @@
+{
+  "_readme": "Права на модели. В релизный установщик (npm run installer:release) попадают только модели с redistribution=true и commercial=true. Чтобы добавить свою модель: положи .vrm в эту папку и пропиши её здесь с честными данными о правах.",
+  "stella.vrm": {
+    "author": "неизвестен (VRoid Hub)",
+    "source": "VRoid Hub, лицензия из метаданных файла",
+    "license": "https://hub.vroid.com/license?allowed_to_use_user=everyone&characterization_allowed_user=everyone&corporate_commercial_use=disallow&credit=necessary&modification=disallow&personal_commercial_use=nonprofit&redistribution=disallow&sexual_expression=disallow&version=1&violent_expression=allow",
+    "redistribution": false,
+    "commercial": false,
+    "note": "Распространять, изменять и использовать в платном продукте запрещено. Только для личного использования."
+  },
+  "nick.vrm": {
+    "author": "Персонаж Nick — игра Scary Teacher 3D (Z & K Games)",
+    "source": "Фан-модель (FBX), сконвертирована tools/convert-fbx-to-vrm.mjs",
+    "license": "Персонаж защищён авторским правом правообладателя игры",
+    "redistribution": false,
+    "commercial": false,
+    "note": "Нельзя публиковать и продавать без разрешения правообладателя."
+  },
+  "mark.vrm": {
+    "author": "Stella Assistant (процедурный генератор tools/generate-mark.mjs)",
+    "source": "Создана кодом проекта",
+    "license": "Свободно, вместе с проектом",
+    "redistribution": true,
+    "commercial": true,
+    "note": "Можно публиковать и продавать."
+  }
+}

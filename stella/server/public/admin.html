@@ -31,7 +31,7 @@ code{background:#f3f2ef;padding:2px 6px;border-radius:6px}
 </div>
 <div id="app" class="hidden">
 <header><span class="star">✦</span><h1>Stella Cloud</h1>
-  <nav><button data-v="dash" class="on">Обзор</button><button data-v="users">Пользователи</button><button data-v="plans">Тарифы</button><button data-v="codes">Коды подписок</button><button data-v="ips">IP</button><button data-v="log">Журнал</button></nav>
+  <nav><button data-v="dash" class="on">Обзор</button><button data-v="users">Пользователи</button><button data-v="settings">Продажи и правила</button><button data-v="plans">Тарифы</button><button data-v="codes">Коды подписок</button><button data-v="ips">IP</button><button data-v="log">Журнал</button></nav>
   <button class="btn" id="logout" style="margin-left:auto">Выйти</button></header>
 <main>
   <section data-s="dash"><div class="card stats" id="stats"></div>
@@ -39,7 +39,16 @@ code{background:#f3f2ef;padding:2px 6px;border-radius:6px}
   <section data-s="users" class="hidden"><div class="card">
     <div class="row" style="margin-bottom:12px"><input id="q" placeholder="Поиск по логину или IP"><span style="flex:1"></span>
       <input id="nu" placeholder="логин"><input id="np" placeholder="пароль" type="password"><select id="nplan"></select><button class="btn pri" id="nadd">Создать</button></div>
-    <table><thead><tr><th>Пользователь</th><th>Тариф</th><th>Сообщения сегодня</th><th>Озвучка за месяц</th><th>IP</th><th></th></tr></thead><tbody id="users"></tbody></table></div></section>
+    <table><thead><tr><th>Пользователь</th><th>Тариф</th><th>Осталось</th><th>Добавить</th><th>IP</th><th></th></tr></thead><tbody id="users"></tbody></table></div></section>
+  <section data-s="settings" class="hidden">
+    <div class="card"><h3>Покупка Stella Pro</h3><p class="muted">Когда у человека заканчивается пробный период, в программе появляется кнопка — она откроет эту ссылку (например, твой профиль, где ты продаёшь подписку). После оплаты выдай человеку Pro во вкладке «Пользователи».</p>
+      <div class="row"><input id="cfg-buy" placeholder="https://..." style="flex:1;min-width:280px"><input id="cfg-buytext" placeholder="Текст кнопки"></div></div>
+    <div class="card"><h3>Пробный период (для всех новых)</h3><p class="muted">≈ 900 символов озвучки = 1 минута голоса.</p>
+      <div class="row"><label>Сообщений <input id="tr-msg" type="number" style="width:100px"></label><label>Символов голоса <input id="tr-tts" type="number" style="width:120px"></label><span class="muted" id="tr-min"></span><label>Распознаваний речи <input id="tr-stt" type="number" style="width:90px"></label></div></div>
+    <div class="card"><h3>Регистрация</h3><div class="row"><label><input type="checkbox" id="cfg-captcha"> Проверочный пример (капча)</label><label>Регистраций с одного IP в день <input id="cfg-ipreg" type="number" style="width:80px"></label></div></div>
+    <div class="card"><h3>Правила сервиса</h3><p class="muted">Пользователь обязан согласиться с ними при регистрации.</p><textarea id="cfg-terms" rows="12" style="width:100%"></textarea></div>
+    <button class="btn pri" id="cfg-save">Сохранить</button> <span id="cfg-ok" class="muted"></span>
+  </section>
   <section data-s="plans" class="hidden"><div id="plans"></div><div class="card"><h3>Новый тариф</h3><div class="row"><input id="pid" placeholder="id (например vip)"><button class="btn pri" id="padd">Добавить</button></div></div></section>
   <section data-s="codes" class="hidden"><div class="card"><h3>Выпустить коды подписки</h3><p class="muted">Пользователь вводит код в приложении (Настройки → Stella Cloud → «Активировать код») и получает тариф на N дней.</p>
     <div class="row"><select id="cplan"></select><input id="cdays" type="number" value="30" style="width:90px"> дней × <input id="ccount" type="number" value="5" style="width:80px"> шт. <button class="btn pri" id="cgen">Выпустить</button></div></div>
@@ -70,7 +79,7 @@ async function view(v) {
   document.querySelectorAll('section').forEach((s) => s.classList.toggle('hidden', s.dataset.s !== v));
   PLANS = await api('GET', '/api/admin/plans');
   for (const sel of ['#nplan', '#cplan']) { $(sel).replaceChildren(...Object.values(PLANS).map((p) => el('option', { value: p.id, textContent: p.name }))); }
-  ({ dash, users, plans, codes, ips, log })[v]();
+  ({ dash, users, settings, plans, codes, ips, log })[v]();
 }
 async function dash() {
   const s = await api('GET', '/api/admin/stats');
@@ -89,8 +98,12 @@ async function users() {
     return el('tr', {},
       el('td', {}, el('b', {}, u.username), el('div', { className: 'muted' }, u.email || ''), u.banned ? el('span', { className: 'pill', style: 'background:#dc2626' }, 'заблокирован') : ''),
       el('td', {}, el('div', { className: 'row' }, plan, days, el('button', { className: 'btn', textContent: 'Срок', onclick: async () => { await api('PATCH', '/api/admin/users/' + u.id, { days: Number(days.value) || 0 }); users(); } })), el('div', { className: 'muted' }, exp)),
-      el('td', {}, bar(u.usage.messagesToday, u.limits.messagesPerDay), el('span', { className: 'muted' }, `${u.usage.messagesToday} / ${u.limits.messagesPerDay}`)),
-      el('td', {}, bar(u.usage.ttsCharsMonth, u.limits.ttsCharsPerMonth), el('span', { className: 'muted' }, `${u.usage.ttsCharsMonth} / ${u.limits.ttsCharsPerMonth}`)),
+      el('td', {}, u.remaining.unlimited ? el('span', { className: 'pill', style: 'background:#f59e0b' }, '∞ безлимит') : el('div', {}, `💬 ${u.remaining.messages ?? '∞'} сообщ.`, el('br'), `🎙 ~${u.remaining.voiceMinutes ?? '∞'} мин голоса`, el('br'), el('span', { className: 'muted' }, `всего написал: ${u.usage.totalMessages}`))),
+      el('td', {}, el('div', { className: 'row' },
+        el('button', { className: 'btn', textContent: '+20 💬', title: 'Добавить 20 сообщений', onclick: async () => { await api('PATCH', '/api/admin/users/' + u.id, { addBonus: { messages: 20 } }); users(); } }),
+        el('button', { className: 'btn', textContent: '+10 мин 🎙', title: 'Добавить 10 минут голоса', onclick: async () => { await api('PATCH', '/api/admin/users/' + u.id, { addBonus: { tts: 9000, stt: 30 } }); users(); } }),
+        el('button', { className: 'btn', textContent: 'Свои…', title: 'Задать бонус вручную', onclick: async () => { const m = prompt('Сколько сообщений добавить (можно минус)?', '50'); if (m === null) return; const min = prompt('Сколько минут голоса добавить?', '0'); await api('PATCH', '/api/admin/users/' + u.id, { addBonus: { messages: Number(m) || 0, tts: (Number(min) || 0) * 900, stt: (Number(min) || 0) * 3 } }); users(); } }),
+        el('button', { className: 'btn ' + (u.remaining.unlimited ? '' : 'pri'), textContent: u.remaining.unlimited ? 'Снять Pro' : '∞ Выдать Pro', onclick: async () => { const days = u.remaining.unlimited ? null : prompt('На сколько дней выдать Pro? (0 — навсегда)', '30'); if (days === null && !u.remaining.unlimited) return; await api('PATCH', '/api/admin/users/' + u.id, u.remaining.unlimited ? { plan: 'trial', days: 0 } : { plan: 'pro', days: Number(days) || 0 }); users(); } }))),
       el('td', {}, el('div', {}, u.lastIp || '—'), el('div', { className: 'muted', title: (u.ips || []).join(', ') }, (u.ipLock?.length ? '🔒 ' + u.ipLock.join(', ') : (u.ips || []).length + ' IP'))),
       el('td', {}, el('div', { className: 'row' },
         el('button', { className: 'btn', textContent: 'IP-замок', onclick: async () => { const v = prompt('Разрешённые IP через запятую (пусто — без ограничений)', (u.ipLock || []).join(', ')); if (v !== null) { await api('PATCH', '/api/admin/users/' + u.id, { ipLock: v }); users(); } } }),
@@ -101,12 +114,29 @@ async function users() {
 }
 $('#q').oninput = () => users();
 $('#nadd').onclick = async () => { try { await api('POST', '/api/admin/users', { username: $('#nu').value, password: $('#np').value, plan: $('#nplan').value }); $('#nu').value = $('#np').value = ''; users(); } catch (e) { alert(e.message); } };
+async function settings() {
+  const c = await api('GET', '/api/admin/config');
+  const t = PLANS.trial || {};
+  $('#cfg-buy').value = c.buyUrl || ''; $('#cfg-buytext').value = c.buyText || '';
+  $('#cfg-captcha').checked = !!c.captcha; $('#cfg-ipreg').value = c.regPerIpPerDay; $('#cfg-terms').value = c.terms || '';
+  $('#tr-msg').value = t.messagesTotal ?? ''; $('#tr-tts').value = t.ttsCharsTotal ?? ''; $('#tr-stt').value = t.sttTotal ?? '';
+  const mins = () => { $('#tr-min').textContent = '≈ ' + Math.floor((Number($('#tr-tts').value) || 0) / 900) + ' мин'; };
+  $('#tr-tts').oninput = mins; mins();
+}
+$('#cfg-save').onclick = async () => {
+  try {
+    await api('PUT', '/api/admin/config', { buyUrl: $('#cfg-buy').value.trim(), buyText: $('#cfg-buytext').value, captcha: $('#cfg-captcha').checked, regPerIpPerDay: Number($('#cfg-ipreg').value), terms: $('#cfg-terms').value });
+    await api('PUT', '/api/admin/plans/trial', { messagesTotal: Number($('#tr-msg').value), ttsCharsTotal: Number($('#tr-tts').value), sttTotal: Number($('#tr-stt').value) });
+    $('#cfg-ok').textContent = 'Сохранено ✓'; setTimeout(() => ($('#cfg-ok').textContent = ''), 2000);
+  } catch (e) { alert(e.message); }
+};
 async function plans() {
   $('#plans').replaceChildren(...Object.values(PLANS).map((p) => {
     const f = (k, label, type = 'text') => el('label', { style: 'display:flex;flex-direction:column;gap:4px' }, el('span', { className: 'muted' }, label), el('input', { type, value: Array.isArray(p[k]) ? p[k].join(', ') : (p[k] ?? ''), dataset: { k } }));
     const box = el('div', { className: 'card' }, el('h3', {}, el('span', { className: 'pill', style: 'background:' + p.color }, p.id), ' ', p.name),
-      el('div', { className: 'row', style: 'align-items:flex-end' }, f('name', 'Название'), f('price', 'Цена'), f('color', 'Цвет'), f('messagesPerDay', 'Сообщений/день', 'number'), f('ttsCharsPerMonth', 'Символов озвучки/мес', 'number'), f('sttPerDay', 'Распознаваний/день', 'number'), f('model', 'Модель ИИ (пусто — по умолчанию)'), f('models', 'Разрешённые модели (* — все)')),
+      el('div', { className: 'row', style: 'align-items:flex-end' }, f('name', 'Название'), f('price', 'Цена'), f('color', 'Цвет'), f('messagesPerDay', 'Сообщений/день', 'number'), f('ttsCharsPerMonth', 'Символов озвучки/мес', 'number'), f('sttPerDay', 'Распознаваний/день', 'number'), f('model', 'Модель ИИ (пусто — по умолчанию)'), f('messagesTotal', 'Сообщений всего', 'number'), f('ttsCharsTotal', 'Символов голоса всего', 'number'), f('models', 'Разрешённые модели (* — все)')),
       el('div', { className: 'row', style: 'margin-top:10px' }, el('label', {}, el('input', { type: 'checkbox', checked: p.tools !== false, dataset: { k: 'tools' } }), ' Управление ПК (инструменты)'),
+        el('label', {}, el('input', { type: 'checkbox', checked: !!p.unlimited, dataset: { k: 'unlimited' } }), ' ∞ Безлимит'),
         el('button', { className: 'btn pri', textContent: 'Сохранить', onclick: async () => { const b = {}; box.querySelectorAll('[data-k]').forEach((i) => { b[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value; }); await api('PUT', '/api/admin/plans/' + p.id, b); view('plans'); } }),
         el('button', { className: 'btn dan', textContent: 'Удалить', onclick: async () => { try { await api('DELETE', '/api/admin/plans/' + p.id); view('plans'); } catch (e) { alert(e.message); } } })));
     return box;

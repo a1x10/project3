@@ -318,19 +318,25 @@ export class ChatView {
       this.req = null;
       this._setBusy(false);
     });
-    on('chat:error', ({ message, aborted }) => this._finishWithError(message, aborted));
+    on('chat:error', ({ message, aborted, code, buyUrl, buyText }) => this._finishWithError(message, aborted, { code, buyUrl, buyText }));
   }
 
-  _finishWithError(message, aborted = false) {
+  _finishWithError(message, aborted = false, extra = {}) {
     const r = this.req;
     this._typing(false);
     if (r) {
       const why = this._timedOut ? '⏱ Модель не ответила за 2 минуты — попробуй ещё раз или выбери другую модель во вкладке «ИИ»' : aborted ? '⏹ Остановлено' : '⚠️ ' + escapeHtml(message);
       this._timedOut = false;
-      r.turn.querySelector('.bubble').appendChild(h(`<div class="warn-line">${why}</div>`));
+      if (extra.code === 'quota') {
+        // пробный период закончился — предлагаем купить Pro
+        const box = h(`<div class="quota-card"><b>${escapeHtml(String(message).replace(/^Stella Cloud:\s*/, ''))}</b>${extra.buyUrl ? `<button class="btn primary">${escapeHtml(extra.buyText || 'Купить Stella Pro')}</button>` : '<span class="hint">Напиши владельцу сервера, чтобы получить Stella Pro.</span>'}</div>`);
+        box.querySelector('button')?.addEventListener('click', () => window.stella.invoke('app:openUrl', extra.buyUrl));
+        r.turn.querySelector('.bubble').appendChild(box);
+        this.ctx.onQuota?.(extra);
+      } else r.turn.querySelector('.bubble').appendChild(h(`<div class="warn-line">${why}</div>`));
       this.req = null;
     }
-    if (!aborted) { this.ctx.avatar.setEmotion('sad', 4); this.ctx.avatar.play('shrug'); this.ctx.bubble?.('⚠️ ' + String(message).slice(0, 140)); }
+    if (!aborted && extra.code !== 'quota') { this.ctx.avatar.setEmotion('sad', 4); this.ctx.avatar.play('shrug'); this.ctx.bubble?.('⚠️ ' + String(message).replace(/^Stella Cloud:\s*/, '').slice(0, 140)); }
     this._setBusy(false);
   }
 

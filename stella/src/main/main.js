@@ -393,7 +393,7 @@ function registerIpc() {
       return { conversationId: conv.id, text: result.text };
     } catch (e) {
       const aborted = e.name === 'AbortError';
-      send('chat:error', { reqId, message: aborted ? 'Остановлено' : e.message, aborted });
+      send('chat:error', { reqId, message: aborted ? 'Остановлено' : e.message, aborted, code: e.code, buyUrl: e.buyUrl, buyText: e.buyText });
       if (aborted) return { conversationId: conv.id, text: '', aborted: true };
       throw e;
     } finally { currentAbort = null; }
@@ -452,8 +452,11 @@ function registerIpc() {
   });
   handle('cloud:health', (_e, url) => cloudFetch(url, '/api/health'));
   handle('cloud:plans', (_e, url) => cloudFetch(url || store.getSettings().cloudUrl, '/api/plans'));
-  handle('cloud:auth', async (_e, { url, username, password, email, mode }) => {
-    const r = await cloudFetch(url, mode === 'register' ? '/api/auth/register' : '/api/auth/login', { method: 'POST', body: { username, password, email } });
+  handle('cloud:config', (_e, url) => cloudFetch(url, '/api/config'));
+  handle('cloud:captcha', (_e, url) => cloudFetch(url, '/api/auth/captcha'));
+  handle('app:openUrl', (_e, url) => { if (!/^https?:\/\//.test(String(url))) throw new Error('Некорректная ссылка'); return shell.openExternal(url); });
+  handle('cloud:auth', async (_e, { url, username, password, email, mode, captchaId, captchaAnswer, acceptTerms, website }) => {
+    const r = await cloudFetch(url, mode === 'register' ? '/api/auth/register' : '/api/auth/login', { method: 'POST', body: { username, password, email, captchaId, captchaAnswer, acceptTerms, website } });
     store.updateSettings({ cloudUrl: url.trim().replace(/\/$/, ''), cloudToken: r.token, cloudUser: r.user.username, cloudEnabled: true });
     send('settings:changed', store.getPublicSettings());
     return r.user;

@@ -44,7 +44,12 @@ const req = async (method, p, { body, token, raw, headers = {} } = {}) => {
   const data = ct.includes('json') ? await res.json() : ct.includes('audio') ? Buffer.from(await res.arrayBuffer()) : await res.text();
   return { status: res.status, data, res };
 };
-const register = (u = 'alex', pw = 'secret1') => req('POST', '/api/auth/register', { body: { username: u, password: pw } });
+async function captcha() {
+  const c = (await req('GET', '/api/auth/captcha')).data;
+  const [, a, op, b] = c.question.match(/(\d+) ([+×]) (\d+)/);
+  return { captchaId: c.id, captchaAnswer: op === '+' ? +a + +b : a * b };
+}
+const register = async (u = 'alex', pw = 'secret12', extra = {}) => req('POST', '/api/auth/register', { body: { username: u, password: pw, email: `${u}@mail.ru`, acceptTerms: true, ...(await captcha()), ...extra } });
 const admin = async () => (await req('POST', '/api/admin/login', { body: { password: 'admin-secret' } })).data.token;
 
 describe('Stella Cloud: аккаунты', () => {
@@ -57,7 +62,7 @@ describe('Stella Cloud: аккаунты', () => {
     const r = await register();
     expect(r.status).toBe(200);
     expect(r.data.token.length).toBeGreaterThan(30);
-    expect(r.data.user).toMatchObject({ username: 'alex', plan: 'free', planName: 'Stella Free' });
+    expect(r.data.user).toMatchObject({ username: 'alex', plan: 'trial', planName: 'Пробный', remaining: { messages: 40, voiceMinutes: 25 } });
   });
   it('ответ не раскрывает хеш пароля и ключи сервера', async () => {
     const r = await register();
@@ -65,17 +70,17 @@ describe('Stella Cloud: аккаунты', () => {
     expect(s).not.toMatch(/salt|hash|sk-or-SERVER|sk_SERVER/);
   });
   it('валидация регистрации', async () => {
-    expect((await register('a', 'secret1')).status).toBe(400);
+    expect((await register('a', 'secret12')).status).toBe(400);
     expect((await register('bob', '123')).status).toBe(400);
-    await register('bob', 'secret1');
-    expect((await register('BOB', 'secret1')).status).toBe(409);
+    await register('bob', 'secret12');
+    expect((await register('BOB', 'secret12')).status).toBe(409);
   });
   it('вход и /api/me', async () => {
     await register();
-    const r = await req('POST', '/api/auth/login', { body: { username: 'ALEX', password: 'secret1' } });
+    const r = await req('POST', '/api/auth/login', { body: { username: 'ALEX', password: 'secret12' } });
     expect(r.status).toBe(200);
     const me = await req('GET', '/api/me', { token: r.data.token });
-    expect(me.data).toMatchObject({ username: 'alex', usage: { messagesToday: 0 }, limits: { messagesPerDay: DEFAULT_PLANS.free.messagesPerDay } });
+    expect(me.data).toMatchObject({ username: 'alex', usage: { messagesToday: 0 }, limits: { messagesTotal: DEFAULT_PLANS.trial.messagesTotal } });
   });
   it('неверный пароль', async () => { await register(); expect((await req('POST', '/api/auth/login', { body: { username: 'alex', password: 'nope' } })).status).toBe(401); });
   it('без токена — 401', async () => { expect((await req('GET', '/api/me')).status).toBe(401); expect((await req('GET', '/api/me', { token: 'fake' })).status).toBe(401); });
@@ -91,7 +96,8 @@ describe('Stella Cloud: аккаунты', () => {
   });
   it('тарифы публичны', async () => {
     const r = await req('GET', '/api/plans');
-    expect(r.data.map((p) => p.id)).toEqual(['free', 'plus', 'pro']);
+    expect(r.data.map((p) => p.id)).toEqual(['trial', 'free', 'plus', 'pro']);
+    expect(r.data.find((p) => p.id === 'pro').unlimited).toBe(true);
   });
 });
 
@@ -116,7 +122,7 @@ describe('Stella Cloud: прокси и лимиты', () => {
   it('дневной лимит сообщений', async () => {
     const { token, user } = (await register()).data;
     const t = await admin();
-    await req('PATCH', `/api/admin/users/${user.id}`, { token: t, body: { customLimits: { messagesPerDay: 2 } } });
+    await req('PATCH', `/api/admin/users/${user.id}`, { token: t, body: { customLimits: { messagesTotal: 2 } } });
     expect((await req('POST', '/api/chat/completions', { token, body: { messages: [] } })).status).toBe(200);
     expect((await req('POST', '/api/chat/completions', { token, body: { messages: [] } })).status).toBe(200);
     const r = await req('POST', '/api/chat/completions', { token, body: { messages: [] } });
@@ -125,7 +131,7 @@ describe('Stella Cloud: прокси и лимиты', () => {
   });
   it('модель выбирает сервер: «stella» → модель тарифа, клиент не может подменить', async () => {
     const t = await admin();
-    await req('PUT', '/api/admin/plans/free', { token: t, body: { model: 'deepseek/deepseek-chat' } });
+    await req('PUT', '/api/admin/plans/trial', { token: t, body: { model: 'deepseek/deepseek-chat' } });
     const { token } = (await register()).data;
     await req('POST', '/api/chat/completions', { token, body: { model: 'stella', messages: [] } });
     expect(JSON.parse(up.calls.at(-1).init.body).model).toBe('deepseek/deepseek-chat');
@@ -141,7 +147,7 @@ describe('Stella Cloud: прокси и лимиты', () => {
     await new Promise((r) => server.close(r));
     await start({ forceModel: false });
     const t = await admin();
-    await req('PUT', '/api/admin/plans/free', { token: t, body: { models: 'openai/*' } });
+    await req('PUT', '/api/admin/plans/trial', { token: t, body: { models: 'openai/*' } });
     const { token } = (await register()).data;
     await req('POST', '/api/chat/completions', { token, body: { model: 'anthropic/claude-x', messages: [] } });
     expect(JSON.parse(up.calls.at(-1).init.body).model).toBe('openai/gpt-4o-mini');
@@ -152,7 +158,7 @@ describe('Stella Cloud: прокси и лимиты', () => {
   });
   it('тариф без инструментов вырезает tools', async () => {
     const t = await admin();
-    await req('PUT', '/api/admin/plans/free', { token: t, body: { tools: false } });
+    await req('PUT', '/api/admin/plans/trial', { token: t, body: { tools: false } });
     const { token } = (await register()).data;
     await req('POST', '/api/chat/completions', { token, body: { messages: [], tools: [{ type: 'function' }] } });
     expect(JSON.parse(up.calls.at(-1).init.body).tools).toBeUndefined();
@@ -168,7 +174,7 @@ describe('Stella Cloud: прокси и лимиты', () => {
   it('лимит озвучки', async () => {
     const { token, user } = (await register()).data;
     const t = await admin();
-    await req('PATCH', `/api/admin/users/${user.id}`, { token: t, body: { customLimits: { ttsCharsPerMonth: 5 } } });
+    await req('PATCH', `/api/admin/users/${user.id}`, { token: t, body: { customLimits: { ttsCharsTotal: 5 } } });
     expect((await req('POST', '/api/tts', { token, body: { text: 'длинный текст' } })).status).toBe(429);
   });
   it('распознавание речи', async () => {
@@ -202,13 +208,13 @@ describe('Stella Cloud: подписки и админка', () => {
     const u = (await req('PATCH', `/api/admin/users/${user.id}`, { token: t, body: { plan: 'plus', days: 30 } })).data;
     expect(u.planName).toBe('Stella Plus');
     expect(u.planExpiresAt).toBeGreaterThan(Date.now() + 29 * 86400000);
-    expect((await req('GET', '/api/me', { token })).data.limits.messagesPerDay).toBe(DEFAULT_PLANS.plus.messagesPerDay);
+    expect((await req('GET', '/api/me', { token })).data.remaining.messages).toBe(DEFAULT_PLANS.plus.messagesPerDay);
   });
   it('истёкший тариф откатывается на бесплатный', async () => {
     const { token, user } = (await register()).data;
     app.db.data.users.find((x) => x.id === user.id).plan = 'pro';
     app.db.data.users.find((x) => x.id === user.id).planExpiresAt = Date.now() - 1000;
-    expect((await req('GET', '/api/me', { token })).data.plan).toBe('free');
+    expect((await req('GET', '/api/me', { token })).data.plan).toBe('trial');
   });
   it('коды подписки: выпуск и активация', async () => {
     const t = await admin();
@@ -281,7 +287,7 @@ describe('Stella Cloud: подписки и админка', () => {
     const t = await admin();
     const p = (await req('PUT', '/api/admin/plans/vip', { token: t, body: { name: 'Stella VIP', messagesPerDay: 9999, price: '1999 ₽' } })).data;
     expect(p).toMatchObject({ id: 'vip', name: 'Stella VIP', messagesPerDay: 9999 });
-    expect((await req('DELETE', '/api/admin/plans/free', { token: t })).status).toBe(400);
+    expect((await req('DELETE', '/api/admin/plans/trial', { token: t })).status).toBe(400);
     expect((await req('DELETE', '/api/admin/plans/vip', { token: t })).status).toBe(200);
   });
   it('статистика и журнал', async () => {
@@ -304,5 +310,95 @@ describe('Stella Cloud: подписки и админка', () => {
   it('неизвестный маршрут и битый JSON', async () => {
     expect((await req('GET', '/api/nope')).status).toBe(404);
     expect((await req('POST', '/api/auth/login', { raw: '{oops', headers: { 'Content-Type': 'application/json' } })).status).toBe(400);
+  });
+});
+
+describe('Пробный период, Pro и сложная регистрация', () => {
+  beforeEach(() => start());
+  it('без капчи, правил или e-mail — отказ', async () => {
+    const c = await captcha();
+    expect((await req('POST', '/api/auth/register', { body: { username: 'a1', password: 'secret12', email: 'a1@mail.ru', acceptTerms: true } })).data.error.code).toBe('captcha');
+    expect((await req('POST', '/api/auth/register', { body: { username: 'a2', password: 'secret12', email: 'a2@mail.ru', ...c } })).status).toBe(400);
+    expect((await register('a3', 'secret12', { email: 'не-почта' })).data.error.message).toMatch(/e-mail/);
+    expect((await register('a4', 'secret12', { captchaAnswer: 9999 })).data.error.message).toMatch(/проверочный/);
+  });
+  it('капча одноразовая', async () => {
+    const c = await captcha();
+    expect((await req('POST', '/api/auth/register', { body: { username: 'one', password: 'secret12', email: 'one@mail.ru', acceptTerms: true, ...c } })).status).toBe(200);
+    expect((await req('POST', '/api/auth/register', { body: { username: 'two', password: 'secret12', email: 'two@mail.ru', acceptTerms: true, ...c } })).status).toBe(400);
+  });
+  it('слабый пароль и пароль с логином', async () => {
+    expect((await register('weak', 'abcdefgh')).data.error.message).toMatch(/буквы и цифры/);
+    expect((await register('alexey', 'alexey123')).data.error.message).toMatch(/логин/);
+  });
+  it('один e-mail — один аккаунт', async () => {
+    await register('first', 'secret12', { email: 'same@mail.ru' });
+    expect((await register('second', 'secret12', { email: 'SAME@mail.ru' })).status).toBe(409);
+  });
+  it('ловушка для ботов', async () => expect((await register('bot', 'secret12', { website: 'http://spam' })).status).toBe(400));
+  it('не больше 3 регистраций с одного IP в день', async () => {
+    for (const u of ['u1', 'u2', 'u3']) expect((await register(u)).status).toBe(200);
+    const r = await register('u4');
+    expect(r.status).toBe(429);
+    expect(r.data.error.message).toMatch(/IP/);
+  });
+  it('пробный период: 40 сообщений, потом предложение купить Pro', async () => {
+    const t = await admin();
+    await req('PUT', '/api/admin/config', { token: t, body: { buyUrl: 'https://example.com/my-profile', buyText: 'Купить Pro у автора' } });
+    const { token, user } = (await register()).data;
+    app.db.data.usage[user.id] = { totalMessages: 39 };
+    expect((await req('POST', '/api/chat/completions', { token, body: { messages: [] } })).status).toBe(200);
+    const r = await req('POST', '/api/chat/completions', { token, body: { messages: [] } });
+    expect(r.status).toBe(429);
+    expect(r.data.error).toMatchObject({ code: 'quota', buyUrl: 'https://example.com/my-profile', buyText: 'Купить Pro у автора' });
+    expect(r.data.error.message).toMatch(/Пробный период закончился/);
+    const me = (await req('GET', '/api/me', { token })).data;
+    expect(me.remaining.messages).toBe(0);
+    expect(me.buyUrl).toBe('https://example.com/my-profile');
+  });
+  it('пробные ~25 минут голоса', async () => {
+    const { token, user } = (await register()).data;
+    app.db.data.usage[user.id] = { ttsTotal: 22495 };
+    expect((await req('POST', '/api/tts', { token, body: { text: 'Привет!' } })).status).toBe(429);
+    expect((await req('POST', '/api/tts', { token, body: { text: 'Да' } })).status).toBe(200);
+  });
+  it('Pro — безлимит', async () => {
+    const { token, user } = (await register()).data;
+    app.db.data.usage[user.id] = { totalMessages: 100000, ttsTotal: 9e9 };
+    const t = await admin();
+    await req('PATCH', `/api/admin/users/${user.id}`, { token: t, body: { plan: 'pro' } });
+    expect((await req('POST', '/api/chat/completions', { token, body: { messages: [] } })).status).toBe(200);
+    expect((await req('POST', '/api/tts', { token, body: { text: 'Привет' } })).status).toBe(200);
+    expect((await req('GET', '/api/me', { token })).data.remaining.unlimited).toBe(true);
+  });
+  it('админ добавляет бонусные сообщения и минуты конкретному человеку', async () => {
+    const { token, user } = (await register()).data;
+    app.db.data.usage[user.id] = { totalMessages: 40 };
+    expect((await req('POST', '/api/chat/completions', { token, body: { messages: [] } })).status).toBe(429);
+    const t = await admin();
+    const u = (await req('PATCH', `/api/admin/users/${user.id}`, { token: t, body: { addBonus: { messages: 10, tts: 9000 } } })).data;
+    expect(u.remaining).toMatchObject({ messages: 10, voiceMinutes: 35 });
+    expect((await req('POST', '/api/chat/completions', { token, body: { messages: [] } })).status).toBe(200);
+    const u2 = (await req('PATCH', `/api/admin/users/${user.id}`, { token: t, body: { setBonus: { messages: 0, tts: 0, stt: 0 } } })).data;
+    expect(u2.remaining.messages).toBe(0);
+  });
+  it('админ меняет размер пробного периода для всех', async () => {
+    const t = await admin();
+    await req('PUT', '/api/admin/plans/trial', { token: t, body: { messagesTotal: 100, ttsCharsTotal: 45000 } });
+    expect((await req('GET', '/api/config')).data.trial).toMatchObject({ messages: 100, voiceMinutes: 50 });
+  });
+  it('публичные настройки: правила и ссылка покупки', async () => {
+    const t = await admin();
+    await req('PUT', '/api/admin/config', { token: t, body: { terms: 'Мои правила', buyUrl: 'https://x.ru/u' } });
+    expect((await req('GET', '/api/config')).data).toMatchObject({ terms: 'Мои правила', buyUrl: 'https://x.ru/u', captcha: true, trial: { messages: 40, voiceMinutes: 25 } });
+    expect((await req('PUT', '/api/admin/config', { token: t, body: { buyUrl: 'javascript:alert(1)' } })).status).toBe(400);
+  });
+  it('старая база получает пробный тариф и безлимитный Pro', () => {
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'old-db-'));
+    fs.writeFileSync(path.join(dir2, 'stella-cloud.json'), JSON.stringify({ users: [], plans: { free: { id: 'free' }, pro: { id: 'pro', messagesPerDay: 3000 } } }));
+    const d = new DB(dir2);
+    expect(d.data.plans.trial.messagesTotal).toBe(40);
+    expect(d.data.plans.pro.unlimited).toBe(true);
+    expect(d.data.config.regPerIpPerDay).toBe(3);
   });
 });

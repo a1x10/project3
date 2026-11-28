@@ -46,8 +46,8 @@ function safeJson(s) {
 }
 
 function describeHttpError(status, bodyText, provider = 'openrouter') {
-  let msg = bodyText;
-  try { const j = JSON.parse(bodyText); msg = j.error?.message || j.message || bodyText; } catch { /* */ }
+  let msg = bodyText, extra = {};
+  try { const j = JSON.parse(bodyText); msg = j.error?.message || j.message || bodyText; extra = { code: j.error?.code, buyUrl: j.error?.buyUrl, buyText: j.error?.buyText }; } catch { /* */ }
   const hints = {
     401: 'Неверный ключ OpenRouter. Проверьте его в Настройках.',
     402: 'На балансе OpenRouter недостаточно средств.',
@@ -61,7 +61,7 @@ function describeHttpError(status, bodyText, provider = 'openrouter') {
   const e = provider === 'cloud'
     ? new Error(`Stella Cloud: ${String(msg).slice(0, 300)}`)
     : new Error(`${hints[status] || 'Ошибка OpenRouter'} (${status}) ${String(msg).slice(0, 300)}`.trim());
-  e.status = status; e.raw = msg;
+  e.status = status; e.raw = msg; e.code = extra.code; e.buyUrl = extra.buyUrl; e.buyText = extra.buyText;
   return e;
 }
 

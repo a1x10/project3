@@ -120,8 +120,9 @@ async function getSubscription({ apiKey, fetchImpl = fetch }) {
 
 // ---- Через сервер Stella Cloud ----
 function cloudErr(status, text) {
-  let msg = text; try { msg = JSON.parse(text).error?.message || text; } catch { /* */ }
-  const e = new Error(`Stella Cloud: ${String(msg).slice(0, 200)}`); e.status = status; return e;
+  let msg = text, j = {};
+  try { j = JSON.parse(text).error || {}; msg = j.message || text; } catch { /* */ }
+  const e = new Error(`Stella Cloud: ${String(msg).slice(0, 200)}`); e.status = status; e.code = j.code; e.buyUrl = j.buyUrl; return e;
 }
 async function cloudSynthesize({ base, token, voiceId, text, modelId, stability, similarity, style, speed, fetchImpl = fetch }) {
   const t = cleanForSpeech(text);
