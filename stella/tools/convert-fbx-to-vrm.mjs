@@ -42,7 +42,7 @@ function serve() {
   return new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv)));
 }
 
-export function buildVrmFromGlb(glbBuf, { name = 'Mark (Nick)', boneMap = BONE_MAP, mouthTargets = [] } = {}) {
+export function buildVrmFromGlb(glbBuf, { name = 'Mark (Nick)', boneMap = BONE_MAP, mouthTargets = [], meta = {} } = {}) {
   const { json, bin } = parseGLB(glbBuf);
   const find = (bone) => json.nodes.findIndex((n) => n.name === bone || n.name?.endsWith(':' + bone) || n.name?.endsWith(bone) && n.name.replace(/^.*?[:_]?Nick[:_]?/, '') === bone);
   const humanBones = {};
@@ -51,7 +51,7 @@ export function buildVrmFromGlb(glbBuf, { name = 'Mark (Nick)', boneMap = BONE_M
   json.extensionsUsed = [...new Set([...(json.extensionsUsed || []), 'VRMC_vrm'])];
   json.extensions = { ...(json.extensions || {}), VRMC_vrm: {
     specVersion: '1.0',
-    meta: { name, version: '1.0', authors: ['Imported via Stella converter'], licenseUrl: 'https://vrm.dev/licenses/1.0/', avatarPermission: 'onlyAuthor', commercialUsage: 'personalNonProfit', creditNotation: 'required', allowRedistribution: false, modification: 'prohibited', allowExcessivelyViolentUsage: false, allowExcessivelySexualUsage: false, allowPoliticalOrReligiousUsage: false, allowAntisocialOrHateUsage: false },
+    meta: { name, version: '1.0', authors: ['Imported via Stella converter'], licenseUrl: 'https://vrm.dev/licenses/1.0/', avatarPermission: 'onlyAuthor', commercialUsage: 'personalNonProfit', creditNotation: 'required', allowRedistribution: false, modification: 'prohibited', allowExcessivelyViolentUsage: false, allowExcessivelySexualUsage: false, allowPoliticalOrReligiousUsage: false, allowAntisocialOrHateUsage: false, ...meta },
     humanoid: { humanBones },
     expressions: { preset: expressionsFor(json, mouthTargets) },
   } };
@@ -77,7 +77,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const flipY = process.argv.includes('--flip');
   const info = await page.evaluate((o) => window.convert(o), {
     fbx: `/${SRC}/Nick_T_pose.fbx`, textures: { body: `/${SRC}/Nick_Body_Mat_2D_View.png`, costume: `/${SRC}/Nick_Costume_Mat_2D_View.png` },
-    height: 1.25, flipY, mouth: { bone: 'NickHead_M', dy: Number(process.argv.find((a) => a.startsWith('--mouth-dy='))?.slice(11) ?? -0.10), w: 0.034, h: 0.005, curve: 0.012 }, probe: ['NickHead_M', 'NickWrist_L', 'NickWrist_R', 'NickToes_L', 'NickAnkle_L'],
+    height: 1.25, flipY, mouth: { bone: 'NickHead_M', meshFilter: 'Body', dy: Number(process.argv.find((a) => a.startsWith('--mouth-dy='))?.slice(11) ?? -0.10), w: 0.034, h: 0.005, curve: 0.012 }, probe: ['NickHead_M', 'NickWrist_L', 'NickWrist_R', 'NickToes_L', 'NickAnkle_L'],
     views: JSON.parse(process.argv.find((a) => a.startsWith('--views='))?.slice(8) || '[[0, 0.7, 3.4, 0.62], [0, 0.95, 1.2, 0.92], [3.4, 0.7, 0, 0.62]]'),
   });
   await browser.close(); srv.close();

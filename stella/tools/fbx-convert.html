@@ -4,15 +4,17 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 window.convert = async (opts) => {
-  const fbx = await new FBXLoader().loadAsync(opts.fbx);
+  const fbx = opts.glb ? (await new GLTFLoader().loadAsync(opts.glb)).scene : await new FBXLoader().loadAsync(opts.fbx);
   const tl = new THREE.TextureLoader();
   const tex = {};
-  for (const [k, url] of Object.entries(opts.textures)) { tex[k] = await tl.loadAsync(url); tex[k].colorSpace = THREE.SRGBColorSpace; tex[k].flipY = false; }
+  for (const [k, url] of Object.entries(opts.textures || {})) { tex[k] = await tl.loadAsync(url); tex[k].colorSpace = THREE.SRGBColorSpace; tex[k].flipY = false; }
   const info = { meshes: [], bones: [] };
   fbx.traverse((o) => {
     if (o.isBone) info.bones.push(o.name);
-    if (o.isMesh) {
+    if (o.isMesh && !opts.textures) { info.meshes.push({ name: o.name, skinned: !!o.isSkinnedMesh, verts: o.geometry.attributes.position.count }); if (o.material) { o.material.metalness = 0; o.material.roughness = Math.max(o.material.roughness ?? 1, 0.8); } }
+    else if (o.isMesh) {
       const key = Object.keys(tex).find((k) => o.name.toLowerCase().includes(k)) || Object.keys(tex)[0];
       // FBX UV уже в соглашении glTF после FBXLoader? проверим flipY ниже
       const t = tex[key].clone(); t.flipY = opts.flipY; t.needsUpdate = true;
@@ -34,6 +36,71 @@ window.convert = async (opts) => {
   fbx.traverse((o) => { if (o.isBone && !used.has(o)) dupes.push(o); });
   for (const d of dupes) if (d.parent && !(d.parent.isBone && !used.has(d.parent))) d.parent.remove(d);
   info.dupesRemoved = dupes.length;
+  // A-поза → T-поза: выпрямляем руки горизонтально и «запекаем» новую позу покоя в меш
+  if (opts.tpose) {
+    fbx.updateMatrixWorld(true);
+    const align = (name, childName, dir) => {
+      const b = fbx.getObjectByName(name), c = fbx.getObjectByName(childName); if (!b || !c) return;
+      const pb = new THREE.Vector3(), pc = new THREE.Vector3(); b.getWorldPosition(pb); c.getWorldPosition(pc);
+      const q = new THREE.Quaternion().setFromUnitVectors(pc.sub(pb).normalize(), dir);
+      const wq = new THREE.Quaternion(); b.getWorldQuaternion(wq);
+      const pq = new THREE.Quaternion(); b.parent.getWorldQuaternion(pq);
+      b.quaternion.copy(pq.invert().multiply(q).multiply(wq)); fbx.updateMatrixWorld(true);
+    };
+    // До выпрямления рук (в исходной A-позе): волосы/подол, привязанные к рукам, но висящие далеко от них, отдаём телу
+    if (opts.tpose.unbind) {
+      const U = opts.tpose.unbind; let moved = 0;
+      fbx.traverse((o) => {
+        if (!o.isSkinnedMesh) return;
+        const bones = o.skeleton.bones, toIdx = bones.findIndex((b) => b.name === U.to);
+        const segs = new Map();
+        for (const [a, c] of U.segments) {
+          const ia = bones.findIndex((b) => b.name === a), bc = fbx.getObjectByName(c);
+          if (ia < 0 || !bc) continue;
+          const pa = new THREE.Vector3(), pc = new THREE.Vector3(); bones[ia].getWorldPosition(pa); bc.getWorldPosition(pc);
+          if (a === c) { const pp = new THREE.Vector3(); bones[ia].parent.getWorldPosition(pp); pc.copy(pa).add(pa.clone().sub(pp).normalize().multiplyScalar(0.16)); }
+          segs.set(ia, new THREE.Line3(pa, pc));
+        }
+        o.skeleton.update();
+        const pos = o.geometry.attributes.position, si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
+        const v = new THREE.Vector3(), cp = new THREE.Vector3();
+        for (let i = 0; i < pos.count; i++) {
+          let armW = 0; for (let k = 0; k < 4; k++) if (segs.has(si.getComponent(i, k))) armW += sw.getComponent(i, k);
+          if (!armW) continue;
+          v.fromBufferAttribute(pos, i); o.applyBoneTransform(i, v); v.applyMatrix4(o.matrixWorld);
+          let near = Infinity; for (const l of segs.values()) near = Math.min(near, l.closestPointToPoint(v, true, cp).distanceTo(v));
+          const f = Math.min(1, Math.max(0, (U.far - near) / (U.far - U.near))); // 1 — остаётся на руке, 0 — уходит телу
+          if (f >= 1) continue;
+          const w = new Map();
+          for (let k = 0; k < 4; k++) { const bi = si.getComponent(i, k), ww = sw.getComponent(i, k); if (!ww) continue;
+            if (segs.has(bi)) { w.set(bi, (w.get(bi) || 0) + ww * f); w.set(toIdx, (w.get(toIdx) || 0) + ww * (1 - f)); } else w.set(bi, (w.get(bi) || 0) + ww); }
+          const top = [...w].filter(([, x]) => x > 1e-4).sort((p, q) => q[1] - p[1]).slice(0, 4), sum = top.reduce((t, [, x]) => t + x, 0);
+          for (let k = 0; k < 4; k++) { si.setComponent(i, k, top[k]?.[0] ?? 0); sw.setComponent(i, k, top[k] ? top[k][1] / sum : 0); }
+          moved++;
+        }
+        si.needsUpdate = sw.needsUpdate = true;
+      });
+      info.unbound = moved;
+    }
+    for (const [side, x] of [['Left', 1], ['Right', -1]]) {
+      const d = new THREE.Vector3(x, 0, 0);
+      align(opts.tpose[side + 'Arm'], opts.tpose[side + 'ForeArm'], d);
+      align(opts.tpose[side + 'ForeArm'], opts.tpose[side + 'Hand'], d);
+    }
+    fbx.traverse((o) => {
+      if (!o.isSkinnedMesh) return;
+      const pos = o.geometry.attributes.position, v = new THREE.Vector3();
+      o.skeleton.update();
+      const out = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i); o.applyBoneTransform(i, v); out.set([v.x, v.y, v.z], i * 3); }
+      o.geometry.setAttribute('position', new THREE.BufferAttribute(out, 3));
+
+      o.geometry.computeVertexNormals();
+      o.skeleton.calculateInverses();
+      o.bind(o.skeleton, o.matrixWorld);
+    });
+    fbx.updateMatrixWorld(true);
+  }
   // масштаб под нужный рост
   fbx.updateMatrixWorld(true);
   let box = new THREE.Box3().setFromObject(fbx, true);
@@ -52,7 +119,7 @@ window.convert = async (opts) => {
     const hp = new THREE.Vector3(); head.getWorldPosition(hp);
     const y = hp.y + opts.mouth.dy;
     const ray = new THREE.Raycaster(new THREE.Vector3(0, y, 5), new THREE.Vector3(0, 0, -1));
-    const meshes = []; fbx.traverse((o) => { if (o.isMesh && /Body/i.test(o.name)) meshes.push(o); });
+    const meshes = []; fbx.traverse((o) => { if (o.isMesh && (!opts.mouth.meshFilter || new RegExp(opts.mouth.meshFilter, 'i').test(o.name))) meshes.push(o); });
     const hit = ray.intersectObjects(meshes, false)[0];
     const zFace = hit ? hit.point.z : hp.z + 0.12;
     info.mouthHit = !!hit; info.mouthZ = zFace;

@@ -333,7 +333,7 @@ function registerIpc() {
     const s = store.updateSettings(patch);
     if ('launchAtStartup' in patch) { try { app.setLoginItemSettings({ openAtLogin: !!patch.launchAtStartup }); } catch { /* */ } }
     if ('companionMode' in patch) { if (patch.companionMode) createCompanionWindow(); else companionWin?.close(); }
-    if (before.persona !== s.persona || 'customModelStella' in patch || 'customModelMark' in patch || 'markModel' in patch) { send('persona:changed', s.persona); arServer?.broadcast({ type: 'model', ...arServer && { persona: s.persona } }); }
+    if (before.persona !== s.persona || 'customModelStella' in patch || 'customModelMark' in patch || 'markModel' in patch || 'stellaModel' in patch) { send('persona:changed', s.persona); arServer?.broadcast({ type: 'model', ...arServer && { persona: s.persona } }); }
     send('settings:changed', s);
     return s;
   });
@@ -553,7 +553,7 @@ function modelFile(persona) {
   // модели с ограниченной лицензией могут отсутствовать (не входят в публичный репозиторий) — берём доступную
   const order = persona === 'mark'
     ? (s.markModel === 'classic' ? ['mark.vrm', 'nick.vrm'] : ['nick.vrm', 'mark.vrm'])
-    : ['stella.vrm', 'mark.vrm'];
+    : (s.stellaModel === 'new' ? ['stella-hf.vrm', 'stella.vrm', 'mark.vrm'] : ['stella.vrm', 'stella-hf.vrm', 'mark.vrm']);
   return path.join(dir, order.find(has) || 'mark.vrm');
 }
 

@@ -101,21 +101,21 @@ function bodyParts() {
 }
 
 // --- Лицо с морф-таргетами ---
-function faceParts() {
+function faceParts(o = {}) {
   const F = [];
-  const eyeY = 0.088, eyeZ = 0.094;
+  const eyeY = 0.088, eyeZ = 0.094, es = o.eyeScale || 1;
   for (const side of ['L', 'R']) {
     const s = side === 'L' ? 1 : -1, x = 0.041 * s;
     const c = head(x, eyeY, eyeZ);
-    F.push({ tag: 'eye' + side, mat: 'eyeWhite', center: c, geom: orientOutward(superEllipsoid({ center: c, radii: [0.022, 0.026, 0.009] })) });
+    F.push({ tag: 'eye' + side, mat: 'eyeWhite', center: c, geom: orientOutward(superEllipsoid({ center: c, radii: [0.022 * es, 0.026 * es, 0.009] })) });
     const ci = head(x, eyeY - 0.002, eyeZ + 0.0055);
-    F.push({ tag: 'eye' + side, mat: 'iris', center: c, geom: orientOutward(superEllipsoid({ center: ci, radii: [0.0145, 0.0175, 0.0045] })) });
+    F.push({ tag: 'eye' + side, mat: 'iris', center: c, geom: orientOutward(superEllipsoid({ center: ci, radii: [0.0145 * es, 0.0175 * es, 0.0045] })) });
     const cp = head(x, eyeY - 0.002, eyeZ + 0.0085);
     F.push({ tag: 'eye' + side, mat: 'pupil', center: c, geom: orientOutward(superEllipsoid({ center: cp, radii: [0.0075, 0.009, 0.0025] })) });
     const chl = head(x + 0.005, eyeY + 0.006, eyeZ + 0.0105);
     F.push({ tag: 'eye' + side, mat: 'highlight', center: c, geom: orientOutward(superEllipsoid({ center: chl, radii: [0.004, 0.0045, 0.0015], seg: 12, rings: 8 })) });
-    const cb = head(0.043 * s, 0.128, 0.097);
-    F.push({ tag: 'brow' + side, mat: 'brow', center: cb, side: s, geom: orientOutward(superEllipsoid({ center: cb, radii: [0.024, 0.0055, 0.006], rot: [0, 0, 0.08 * s] })) });
+    const cb = head(0.043 * s, 0.128 + (es - 1) * 0.02, 0.097);
+    F.push({ tag: 'brow' + side, mat: 'brow', center: cb, side: s, geom: orientOutward(superEllipsoid({ center: cb, radii: [0.024, o.browThin ? 0.0035 : 0.0055, 0.006], rot: [0, 0, 0.08 * s] })) });
   }
   const mc = head(0, 0.034, 0.0842);
   F.push({ tag: 'mouth', mat: 'mouth', center: mc, geom: lens({ center: mc, width: 0.021, height: 0.0032, curve: 0.006 }) });
@@ -167,12 +167,13 @@ function faceTargetDelta(target, part, x, y, z, uv) {
   return zero;
 }
 
-export function buildMark() {
+export function buildMark(opts = {}) {
+  const NAME = opts.name || 'Mark';
   const g = new GLBBuilder();
   const matIndex = {};
-  for (const [name, c] of Object.entries(MATERIALS)) {
+  for (const [name, c] of Object.entries(opts.materials || MATERIALS)) {
     const m = { name, pbrMetallicRoughness: { baseColorFactor: [...c, 1], metallicFactor: 0, roughnessFactor: name === 'eyeWhite' || name === 'iris' || name === 'pupil' ? 0.25 : 0.75 } };
-    if (name === 'highlight' || name === 'accent') m.emissiveFactor = name === 'highlight' ? [1, 1, 1] : [0.25, 0.55, 0.7];
+    if (name === 'highlight' || name === 'accent') m.emissiveFactor = name === 'highlight' ? [1, 1, 1] : (opts.materials ? c.map((v) => v * 0.6) : [0.25, 0.55, 0.7]);
     if (name === 'mouth') m.doubleSided = true;
     matIndex[name] = g.addMaterial(m);
   }
@@ -188,7 +189,7 @@ export function buildMark() {
     const b = BONES[name];
     if (b.parent) g.json.nodes[boneNode[b.parent]].children.push(boneNode[name]);
   }
-  const root = g.addNode({ name: 'Mark', children: [boneNode.hips] });
+  const root = g.addNode({ name: NAME, children: [boneNode.hips] });
   g.json.scenes[0].nodes.push(root);
 
   const prim = (positions, normals, indices, mat, targets) => {
@@ -203,7 +204,7 @@ export function buildMark() {
 
   // Части тела: группируем по кости и материалу
   const groups = new Map();
-  for (const part of bodyParts()) {
+  for (const part of (opts.bodyParts || bodyParts)()) {
     const key = part.bone;
     if (!groups.has(key)) groups.set(key, new Map());
     const byMat = groups.get(key);
@@ -233,7 +234,7 @@ export function buildMark() {
   // Лицо
   const hp = BONES.head.pos;
   const facePrims = [];
-  for (const part of faceParts()) {
+  for (const part of faceParts(opts.face)) {
     const { pos: wp, idx, uv } = part.geom;
     const nrm = computeNormals(wp, idx);
     const pos = new Float32Array(wp.length);
@@ -270,7 +271,7 @@ export function buildMark() {
   g.json.extensions.VRMC_vrm = {
     specVersion: '1.0',
     meta: {
-      name: 'Mark', version: '1.0.0', authors: ['Stella Assistant (procedural generator)'],
+      name: NAME, version: '1.0.0', authors: ['Stella Assistant (procedural generator)'],
       licenseUrl: 'https://vrm.dev/licenses/1.0/', avatarPermission: 'everyone',
       allowExcessivelyViolentUsage: false, allowExcessivelySexualUsage: false, commercialUsage: 'personalNonProfit',
       allowPoliticalOrReligiousUsage: false, allowAntisocialOrHateUsage: false, creditNotation: 'unnecessary',

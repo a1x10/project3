@@ -92,6 +92,24 @@ describe('Файлы моделей в assets', () => {
   });
 });
 
+describe('Своя модель Стеллы (Higgsfield → VRM 1.0)', () => {
+  const { json } = parseGLB(fs.readFileSync(path.join(ROOT, 'assets/models/stella-hf.vrm')));
+  const vrm = json.extensions.VRMC_vrm;
+  it('VRM 1.0 со всеми обязательными костями', () => {
+    expect(vrm.specVersion).toBe('1.0');
+    expect(vrm.meta.name).toBe('Stella');
+    for (const b of REQUIRED_VRM1) expect(json.nodes[vrm.humanoid.humanBones[b].node]).toBeDefined();
+  });
+  it('рот с визимами для липсинка', () => {
+    for (const v of ['aa', 'ih', 'ou', 'ee', 'oh']) expect(vrm.expressions.preset[v].morphTargetBinds.length).toBe(1);
+  });
+  it('распространять разрешено', () => { expect(vrm.meta.allowRedistribution).toBe(true); });
+  it('кости Meshy сопоставлены гуманоиду VRM', async () => {
+    const { MESHY_BONES } = await import('../tools/convert-glb-to-vrm.mjs');
+    for (const b of REQUIRED_VRM1) expect(MESHY_BONES[b]).toBeTruthy();
+  });
+});
+
 describe('Процедурная геометрия', () => {
   it('эллипсоид: все вершины на поверхности', () => {
     const g = superEllipsoid({ radii: [2, 1, 1], seg: 12, rings: 8 });
@@ -156,9 +174,10 @@ describe.skipIf(!fs.existsSync(NICK))('Новая модель Марка (из 
 
 describe('Права на модели для релиза', async () => {
   const { releaseModels } = await import('../tools/check-models.mjs');
-  it('в релиз идёт только своя модель Марка', () => {
+  it('в релиз идут только свои модели (Марк и Стелла из Higgsfield)', () => {
     const { allowed, blocked } = releaseModels(path.join(ROOT, 'assets/models'));
     expect(allowed).toContain('mark.vrm');
+    expect(allowed).toContain('stella-hf.vrm');
     expect(allowed).not.toContain('stella.vrm');
     expect(allowed).not.toContain('nick.vrm');
     for (const b of blocked) expect(b.why.length).toBeGreaterThan(5);
