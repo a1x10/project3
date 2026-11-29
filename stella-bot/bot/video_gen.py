@@ -1,8 +1,9 @@
-"""Видео нейросетью через OpenRouter (тот же ключ): по умолчанию TBC Mischief 1 (tbc/mischief-1).
+"""Видео нейросетью через OpenRouter (тот же ключ): по умолчанию HeyGen Video (heygen/heygen-video-1):
+движение и звук по тексту, любая форма кадра; запасной вариант подешевле — TBC Mischief 1 (tbc/mischief-1).
 
 Задание ставится в очередь (POST /videos), дальше — опрос статуса (GET /videos/{id}) и скачивание
 (GET /videos/{id}/content). Цена — за секунду ролика: у Mischief 480p = $0.005/с, 720p = $0.01/с
-(только 16:9, длина 3 или 5 с); у HeyGen 480p ≈ $0.02/с, 768p ≈ $0.036/с, 1080p ≈ $0.1/с.
+(только 16:9, длина 3 или 5 с); у HeyGen сейчас скидка 50%: 480p ≈ $0.01/с, 768p ≈ $0.018/с, 1080p ≈ $0.05/с.
 """
 
 from __future__ import annotations
@@ -20,13 +21,13 @@ from .keys import base_url_of
 log = logging.getLogger("stella.video_gen")
 
 ASPECTS = {"square": "1:1", "wide": "16:9", "tall": "9:16"}
-DEFAULT_MODEL = "tbc/mischief-1"
+DEFAULT_MODEL = "heygen/heygen-video-1"
 # что умеет модель: длины, качество, форма кадра, цена за секунду
 MODELS: dict[str, dict[str, Any]] = {
     "tbc/mischief-1": {"durations": [3, 5], "resolutions": ["480p", "720p"], "aspects": ["16:9"],
                        "price": {"480p": 0.005, "720p": 0.01}, "frame": True},
     "heygen/heygen-video-1": {"durations": None, "resolutions": ["480p", "768p", "1080p"], "aspects": None,
-                              "price": {"480p": 0.02, "768p": 0.036, "1080p": 0.1, "2K": 0.1}},
+                              "price": {"480p": 0.01, "768p": 0.018, "1080p": 0.05, "2K": 0.05}},
 }
 PRICE_PER_SECOND = MODELS["heygen/heygen-video-1"]["price"]
 MAX_BYTES = 45 * 1024 * 1024
