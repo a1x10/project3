@@ -178,9 +178,11 @@ def build_media_tools(db: DB, settings: Settings, ctx: "ToolContext") -> list[To
         limit = getattr(settings, "video_gen_per_day", 0)
         if limit > 0 and not ctx.is_admin and used and used[1] >= limit:
             raise ToolError("на сегодня видео в этом чате хватит, давай завтра")
-        seconds = max(5, min(30, int(getattr(settings, "video_gen_seconds", 5) or 5)))
+        seconds = max(3, min(30, int(getattr(settings, "video_gen_seconds", 5) or 5)))
         resolution = str(getattr(settings, "video_gen_resolution", "480p") or "480p")
         shape = str(args.get("shape") or "tall")
+        model = str(getattr(settings, "video_gen_model", "") or video_gen.DEFAULT_MODEL)
+        seconds, resolution, _ = video_gen.fit(model, seconds, resolution, "")
         caption = str(args.get("caption") or "")[:500]
         ctx.ai_video_queued = True
         ctx.made_ai_video = True
@@ -191,7 +193,7 @@ def build_media_tools(db: DB, settings: Settings, ctx: "ToolContext") -> list[To
 
         async def deliver() -> None:
             try:
-                data, cost = await video_gen.generate(prompt, shape, seconds, resolution, KEYS, settings.video_gen_model)
+                data, cost = await video_gen.generate(prompt, shape, seconds, resolution, KEYS, model)
             except Exception as exc:
                 await db.kv_add(day_key, -1)
                 log.warning("видео нейросетью не получилось: %s", exc)
@@ -199,7 +201,7 @@ def build_media_tools(db: DB, settings: Settings, ctx: "ToolContext") -> list[To
                 await actions.say(f"видео не получилось 😕 {str(exc)[:150]}", reply=True)
                 return
             if ctx.on_cost is not None:
-                await ctx.on_cost(cost if cost is not None else video_gen.estimate_cost(seconds, resolution))
+                await ctx.on_cost(cost if cost is not None else video_gen.estimate_cost(seconds, resolution, model))
             await asyncio.wait({asyncio.ensure_future(released.wait())}, timeout=60)
             log.info("видео нейросетью готово (%s, %d с, %d КБ)", resolution, seconds, len(data) // 1024)
             await actions.send_file(media.MediaFile("video", data, media.MIME["mp4"], "video.mp4"), caption,

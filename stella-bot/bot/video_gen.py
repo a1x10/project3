@@ -1,7 +1,8 @@
-"""Видео нейросетью через OpenRouter (тот же ключ): по умолчанию HeyGen Video (heygen/heygen-video-1).
+"""Видео нейросетью через OpenRouter (тот же ключ): по умолчанию TBC Mischief 1 (tbc/mischief-1).
 
 Задание ставится в очередь (POST /videos), дальше — опрос статуса (GET /videos/{id}) и скачивание
-(GET /videos/{id}/content). Цена — за секунду ролика: у HeyGen 480p ≈ $0.02/с, 768p ≈ $0.036/с, 1080p ≈ $0.1/с.
+(GET /videos/{id}/content). Цена — за секунду ролика: у Mischief 480p = $0.005/с, 720p = $0.01/с
+(только 16:9, длина 3 или 5 с); у HeyGen 480p ≈ $0.02/с, 768p ≈ $0.036/с, 1080p ≈ $0.1/с.
 """
 
 from __future__ import annotations
@@ -18,7 +19,15 @@ from .keys import base_url_of
 log = logging.getLogger("stella.video_gen")
 
 ASPECTS = {"square": "1:1", "wide": "16:9", "tall": "9:16"}
-PRICE_PER_SECOND = {"480p": 0.02, "768p": 0.036, "1080p": 0.1, "2K": 0.1}
+DEFAULT_MODEL = "tbc/mischief-1"
+# что умеет модель: длины, качество, форма кадра, цена за секунду
+MODELS: dict[str, dict[str, Any]] = {
+    "tbc/mischief-1": {"durations": [3, 5], "resolutions": ["480p", "720p"], "aspects": ["16:9"],
+                       "price": {"480p": 0.005, "720p": 0.01}},
+    "heygen/heygen-video-1": {"durations": None, "resolutions": ["480p", "768p", "1080p"], "aspects": None,
+                              "price": {"480p": 0.02, "768p": 0.036, "1080p": 0.1, "2K": 0.1}},
+}
+PRICE_PER_SECOND = MODELS["heygen/heygen-video-1"]["price"]
 MAX_BYTES = 45 * 1024 * 1024
 POLL_EVERY = 10.0
 
@@ -27,8 +36,23 @@ class VideoGenError(Exception):
     pass
 
 
-def estimate_cost(seconds: int, resolution: str) -> float:
-    return round(seconds * PRICE_PER_SECOND.get(resolution, 0.1), 3)
+def fit(model: str, seconds: int, resolution: str, aspect: str) -> tuple[int, str, str]:
+    """Подогнать длину, качество и форму кадра под то, что модель умеет (иначе OpenRouter вернёт 400)."""
+    caps = MODELS.get(model.strip())
+    if not caps:
+        return seconds, resolution, aspect
+    if caps["durations"]:
+        seconds = min(caps["durations"], key=lambda d: (abs(d - seconds), -d))
+    if caps["resolutions"] and resolution not in caps["resolutions"]:
+        resolution = caps["resolutions"][0]
+    if caps["aspects"] and aspect not in caps["aspects"]:
+        aspect = caps["aspects"][0]
+    return seconds, resolution, aspect
+
+
+def estimate_cost(seconds: int, resolution: str, model: str = "heygen/heygen-video-1") -> float:
+    price = (MODELS.get(model.strip()) or MODELS["heygen/heygen-video-1"])["price"]
+    return round(seconds * price.get(resolution, max(price.values())), 3)
 
 
 async def generate(prompt: str, shape: str, seconds: int, resolution: str, store: Any, model: str, *,
@@ -38,8 +62,10 @@ async def generate(prompt: str, shape: str, seconds: int, resolution: str, store
     keys = store.candidates("openrouter")
     if not keys:
         raise VideoGenError("нет ключа OpenRouter — добавь в панели («Ключи»)")
-    body = {"model": model, "prompt": prompt[:2000], "duration": int(seconds), "resolution": resolution,
-            "aspect_ratio": ASPECTS.get(shape, "9:16")}
+    model = model.strip() or DEFAULT_MODEL
+    seconds, resolution, aspect = fit(model, int(seconds), resolution, ASPECTS.get(shape, "9:16"))
+    body = {"model": model, "prompt": prompt[:2000], "duration": seconds, "resolution": resolution,
+            "aspect_ratio": aspect}
     base = base_url_of("openrouter")
     errors: list[str] = []
     async with httpx.AsyncClient(timeout=60, transport=transport) as http:

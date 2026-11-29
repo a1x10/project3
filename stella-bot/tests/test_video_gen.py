@@ -76,3 +76,13 @@ async def test_video_request_is_queued_even_if_model_forgets(brain, monkeypatch)
         assert [m for m in brain.evo.sent if m["type"] == "media" and m.get("mediatype") == "video"]
     finally:
         STORE.keys = []
+
+
+def test_mischief_limits_are_respected():
+    # Mischief умеет только 16:9, 3 или 5 секунд, 480p/720p — остальное подгоняется, а не падает с 400
+    assert video_gen.fit("tbc/mischief-1", 10, "1080p", "9:16") == (5, "480p", "16:9")
+    assert video_gen.fit("tbc/mischief-1", 3, "720p", "16:9") == (3, "720p", "16:9")
+    assert video_gen.fit("tbc/mischief-1", 4, "480p", "1:1") == (5, "480p", "16:9")
+    assert video_gen.fit("heygen/heygen-video-1", 10, "1080p", "9:16") == (10, "1080p", "9:16")
+    assert video_gen.estimate_cost(5, "480p", "tbc/mischief-1") == 0.025
+    assert video_gen.DEFAULT_MODEL == "tbc/mischief-1"
