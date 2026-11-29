@@ -121,6 +121,8 @@ class Settings:
     video_gen_resolution: str = field(default_factory=lambda: _str("VIDEO_GEN_RESOLUTION", "480p"))
     video_gen_seconds: int = field(default_factory=lambda: _int("VIDEO_GEN_SECONDS", 5))  # HeyGen 5–30, Mischief — 3 или 5
     video_gen_per_day: int = field(default_factory=lambda: _int("VIDEO_GEN_PER_DAY", 0))  # на чат; 0 — без лимита
+    # минутное видео («/009» в конце сообщения): сколько в один чат за день; 0 — без лимита
+    video_long_per_day: int = field(default_factory=lambda: _int("VIDEO_LONG_PER_DAY", 1))
     image_gen_price: float = field(default_factory=lambda: _float("IMAGE_GEN_PRICE", 0.007))  # для учёта расходов
     video_dl_per_day: int = field(default_factory=lambda: _int("VIDEO_DL_PER_DAY", 0))  # на чат в сутки
     video_dl_max_seconds: int = field(default_factory=lambda: _int("VIDEO_DL_MAX_SECONDS", 300))  # длиннее — не качает

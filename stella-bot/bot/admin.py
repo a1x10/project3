@@ -267,6 +267,8 @@ EDITABLE: list[dict[str, Any]] = [
      "hint": "у Mischief — 3 или 5 (другое подгоняется само)"},
     {"key": "video_gen_per_day", "label": "Видео нейросетью в один чат за день", "type": "number", "min": 0,
      "max": 100, "hint": "0 — без лимита; тебе и админам — всегда без лимита"},
+    {"key": "video_long_per_day", "label": "Минутных видео («/009» в конце) в один чат за день", "type": "number",
+     "min": 0, "max": 20, "hint": "Mischief 480p: ≈ $0.31 за минуту; 0 — без лимита; тебе и админам — всегда без лимита"},
     {"key": "video_gen_model", "label": "Модель для видео (OpenRouter)", "type": "text", "max_len": 120,
      "hint": "по умолчанию tbc/mischief-1; со звуком и вертикальное (дороже) — heygen/heygen-video-1"},
     {"key": "video_dl_enabled", "label": "Скачивает видео по ссылкам (TikTok, YouTube, Instagram, Facebook, VK, X…)", "type": "bool"},

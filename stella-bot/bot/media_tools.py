@@ -108,6 +108,14 @@ def wants_video(text: str) -> bool:
     return bool(_VIDEO_RE.search(t)) and not re.search(r"мультик|https?://|слайд", t, re.IGNORECASE)
 
 
+LONG_VIDEO_TAG = "/009"
+
+
+def wants_long_video(text: str) -> bool:
+    """Минутное видео — только если в конце сообщения написано /009."""
+    return (text or "").rstrip().endswith(LONG_VIDEO_TAG)
+
+
 def wants_drawing(text: str) -> bool:
     """Просят нарисовать картинку («нарисуй кота», «сделай аватарку») — но не стикер, схему, мем или мультик."""
     return bool(_DRAW_RE.search(text or "")) and not _NOT_DRAW_RE.search(text or "")
@@ -161,6 +169,69 @@ def build_media_tools(db: DB, settings: Settings, ctx: "ToolContext") -> list[To
         log.info("нарисовала картинку (%s, %d КБ)", settings.image_gen_model, len(data) // 1024)
         return await budget.queue(file, str(args.get("caption") or "")[:500])
 
+    async def long_video(prompt: str, args: dict[str, Any]) -> str:
+        """Минутное видео (в конце сообщения «/009»): куски по очереди, склейка — минут 10–20."""
+        from . import video_gen
+        from .keys import STORE as KEYS
+
+        await budget.take()
+        day_key = f"aivideolong:{ctx.chat_id}:{date.today().isoformat()}"
+        used = await db.kv_get(day_key)
+        limit = getattr(settings, "video_long_per_day", 1)
+        if limit > 0 and not ctx.is_admin and used and used[1] >= limit:
+            raise ToolError("минутное видео в этом чате на сегодня уже было, давай завтра")
+        model = str(getattr(settings, "video_gen_model", "") or video_gen.DEFAULT_MODEL)
+        resolution = str(getattr(settings, "video_gen_resolution", "480p") or "480p")
+        count, seconds, resolution = video_gen.long_plan(model, resolution)
+        raw = args.get("scenes")
+        scenes = [" ".join(str(x).split())[:600] for x in raw if str(x).strip()][:count] if isinstance(raw, list) else []
+        scenes = scenes or [prompt]
+        shape = str(args.get("shape") or "wide")
+        caption = str(args.get("caption") or "")[:500]
+        ctx.ai_video_queued = ctx.made_ai_video = True
+        ctx.media_queued += 1
+        await db.kv_add(day_key, 1)
+        actions = ctx.actions
+        released = asyncio.Event()
+
+        async def deliver() -> None:
+            frame = None
+            if video_gen.needs_frame(model):
+                from . import image_gen
+
+                try:
+                    raw_img, _, fcost = await image_gen.generate(scenes[0], "wide", KEYS, settings.image_gen_model)
+                    frame = await run(media.to_jpeg, raw_img, 1280)
+                    if ctx.on_cost is not None:
+                        await ctx.on_cost(fcost if fcost is not None else settings.image_gen_price)
+                except Exception as exc:
+                    log.warning("первый кадр для минутного видео не получился: %s", exc)
+            try:
+                data, cost, made = await video_gen.generate_long(scenes, shape, resolution, KEYS, model,
+                                                                 first_frame=frame)
+            except Exception as exc:
+                await db.kv_add(day_key, -1)
+                log.warning("минутное видео не получилось: %s", exc)
+                await asyncio.wait({asyncio.ensure_future(released.wait())}, timeout=60)
+                await actions.say(f"минутное видео не получилось 😕 {str(exc)[:150]}", reply=True)
+                return
+            if ctx.on_cost is not None:
+                await ctx.on_cost(cost)
+            await asyncio.wait({asyncio.ensure_future(released.wait())}, timeout=60)
+            log.info("минутное видео готово (%d из %d кусков, %d КБ, $%.3f)", made, count, len(data) // 1024, cost)
+            await actions.send_file(media.MediaFile("video", data, media.MIME["mp4"], "video.mp4"), caption,
+                                    reply=True)
+
+        async def release() -> None:
+            if not getattr(ctx, "replied", 0):
+                await actions.say("делаю минутное видео 🎬 это надолго, минут 15–20")
+            released.set()
+
+        ctx.after.append(release)
+        actions.spawn(deliver())
+        return (f"минутное видео ставится в очередь: {count} кусков по {seconds} с, склею в одно; "
+                "придёт отдельным сообщением минут через 15–20")
+
     async def make_ai_video(args: dict[str, Any]) -> str:
         from . import video_gen
         from .keys import STORE as KEYS
@@ -172,6 +243,8 @@ def build_media_tools(db: DB, settings: Settings, ctx: "ToolContext") -> list[To
             raise ToolError("видео — только когда о нём просят")
         if getattr(ctx, "ai_video_queued", False):
             raise ToolError("за один ответ — одно видео")
+        if getattr(ctx, "long_video", False):
+            return await long_video(prompt, args)
         await budget.take()
         day_key = f"aivideo:{ctx.chat_id}:{date.today().isoformat()}"
         used = await db.kv_get(day_key)
@@ -622,11 +695,13 @@ def build_media_tools(db: DB, settings: Settings, ctx: "ToolContext") -> list[To
         )] if image_gen_ready() else []),
         *([ToolSpec(
             "make_ai_video",
-            "Сделать НАСТОЯЩЕЕ видео нейросетью (HeyGen) по описанию — живые сцены, люди, животные, природа — и прислать "
+            "Сделать НАСТОЯЩЕЕ видео нейросетью по описанию — живые сцены, люди, животные, природа — и прислать "
             "в чат через 1–3 минуты. prompt — подробно на английском: что происходит, кто в кадре, место, свет, "
             "движение камеры. shape — tall (как в TikTok), wide или square. Для слайдшоу из картинок — make_video, для "
-            "мультика с котом и лисой — make_cartoon.",
+            "мультика с котом и лисой — make_cartoon. Если просят минутное видео — ещё scenes: 12 коротких сцен "
+            "на английском, одна история подряд (те же герои и место).",
             {"type": "object", "properties": {"prompt": {"type": "string"}, "shape": shape,
+                                              "scenes": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
                                               "caption": {"type": "string"}}, "required": ["prompt"]},
             make_ai_video,
         )] if video_gen_ready() else []),

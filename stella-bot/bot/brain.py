@@ -1130,14 +1130,21 @@ class Brain:
             tool_ctx.untrusted = "files"
         tools = build_tools(self.db, self.casino, self.s, tool_ctx)
         tools += self._extra_tools(chat, tool_ctx, shared=shared)
-        from .media_tools import wants_drawing, wants_video
+        from .media_tools import LONG_VIDEO_TAG, wants_drawing, wants_long_video, wants_video
 
         draw_tool = next((t for t in tools if t.name == "draw_image"), None)
         asked_text = " ".join(i.text or "" for i in starred)
         want_draw = draw_tool is not None and mode != AMBIENT and wants_drawing(asked_text)
         video_tool = next((t for t in tools if t.name == "make_ai_video"), None)
-        want_video = video_tool is not None and mode != AMBIENT and wants_video(asked_text)
-        if want_video:
+        long_video = video_tool is not None and mode != AMBIENT and wants_long_video(asked_text)
+        want_video = video_tool is not None and mode != AMBIENT and (long_video or wants_video(asked_text))
+        if long_video:  # «…/009» в конце — минутное видео из кусков
+            tool_ctx.long_video = True
+            asked_text = asked_text.rstrip()[: -len(LONG_VIDEO_TAG)].rstrip()
+            prompt += ("\n\n(Просят МИНУТНОЕ видео (в конце «/009») — обязательно вызови make_ai_video: prompt — "
+                       "общее описание на английском, scenes — 12 коротких сцен на английском, одна история подряд, "
+                       "те же герои и место. В тексте ответь коротко, вроде «ок, это минут 15–20».)")
+        elif want_video:
             want_draw = False
             prompt += ("\n\n(Тебя просят сделать видео — обязательно вызови make_ai_video: prompt подробно на "
                        "английском; в тексте ответь коротко, вроде «щас сделаю, пару минут».)")
@@ -1188,7 +1195,8 @@ class Brain:
         segments = await self._without_repeats(chat["id"], segments)
         if want_video and not getattr(tool_ctx, "made_ai_video", False):  # модель не вызвала — ставим видео сами
             try:
-                await video_tool.handler({"prompt": asked_text[:1000], "shape": "tall"})
+                await video_tool.handler({"prompt": asked_text[:1000] or "a short story",
+                                          "shape": "wide" if long_video else "tall"})
             except Exception as exc:
                 await self.outbox.send_result(chat, self._canned([f"видео не получилось 😕 {str(exc)[:120]}"]),
                                               reply_to=target)
