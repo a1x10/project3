@@ -1,5 +1,5 @@
-"""Видео нейросетью через OpenRouter (тот же ключ): по умолчанию HeyGen Video (heygen/heygen-video-1):
-движение и звук по тексту, любая форма кадра; запасной вариант подешевле — TBC Mischief 1 (tbc/mischief-1).
+"""Видео нейросетью через OpenRouter (тот же ключ): по умолчанию TBC Mischief 1 (tbc/mischief-1):
+самое дешёвое, оживляет первый кадр; со звуком и вертикальное — HeyGen Video (heygen/heygen-video-1).
 
 Задание ставится в очередь (POST /videos), дальше — опрос статуса (GET /videos/{id}) и скачивание
 (GET /videos/{id}/content). Цена — за секунду ролика: у Mischief 480p = $0.005/с, 720p = $0.01/с
@@ -21,7 +21,7 @@ from .keys import base_url_of
 log = logging.getLogger("stella.video_gen")
 
 ASPECTS = {"square": "1:1", "wide": "16:9", "tall": "9:16"}
-DEFAULT_MODEL = "heygen/heygen-video-1"
+DEFAULT_MODEL = "tbc/mischief-1"
 # что умеет модель: длины, качество, форма кадра, цена за секунду
 MODELS: dict[str, dict[str, Any]] = {
     "tbc/mischief-1": {"durations": [3, 5], "resolutions": ["480p", "720p"], "aspects": ["16:9"],

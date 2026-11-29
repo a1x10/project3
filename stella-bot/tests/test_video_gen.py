@@ -85,7 +85,7 @@ def test_mischief_limits_are_respected():
     assert video_gen.fit("tbc/mischief-1", 4, "480p", "1:1") == (5, "480p", "16:9")
     assert video_gen.fit("heygen/heygen-video-1", 10, "1080p", "9:16") == (10, "1080p", "9:16")
     assert video_gen.estimate_cost(5, "480p", "tbc/mischief-1") == 0.025
-    assert video_gen.DEFAULT_MODEL == "heygen/heygen-video-1"
+    assert video_gen.DEFAULT_MODEL == "tbc/mischief-1"
 
 
 async def test_first_frame_is_sent():
