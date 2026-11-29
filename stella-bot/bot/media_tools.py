@@ -192,8 +192,20 @@ def build_media_tools(db: DB, settings: Settings, ctx: "ToolContext") -> list[To
         released = asyncio.Event()
 
         async def deliver() -> None:
+            frame = None
+            if video_gen.needs_frame(model):  # модель оживляет картинку — сначала рисуем первый кадр
+                from . import image_gen
+
+                try:
+                    raw, _, fcost = await image_gen.generate(prompt, "wide", KEYS, settings.image_gen_model)
+                    frame = await run(media.to_jpeg, raw, 1280)
+                    if ctx.on_cost is not None:
+                        await ctx.on_cost(fcost if fcost is not None else settings.image_gen_price)
+                except Exception as exc:
+                    log.warning("первый кадр для видео не получился: %s", exc)
             try:
-                data, cost = await video_gen.generate(prompt, shape, seconds, resolution, KEYS, model)
+                data, cost = await video_gen.generate(prompt, shape, seconds, resolution, KEYS, model,
+                                                      first_frame=frame)
             except Exception as exc:
                 await db.kv_add(day_key, -1)
                 log.warning("видео нейросетью не получилось: %s", exc)

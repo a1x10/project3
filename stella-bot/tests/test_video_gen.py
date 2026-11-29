@@ -86,3 +86,24 @@ def test_mischief_limits_are_respected():
     assert video_gen.fit("heygen/heygen-video-1", 10, "1080p", "9:16") == (10, "1080p", "9:16")
     assert video_gen.estimate_cost(5, "480p", "tbc/mischief-1") == 0.025
     assert video_gen.DEFAULT_MODEL == "tbc/mischief-1"
+
+
+async def test_first_frame_is_sent():
+    store = KeyStore()
+    await store.add("openrouter", KEY)
+    seen = {}
+
+    def handler(req):
+        if req.method == "POST":
+            seen.update(json.loads(req.content))
+            return httpx.Response(202, json={"id": "j", "status": "pending"})
+        if req.url.path.endswith("/content"):
+            return httpx.Response(200, content=MP4)
+        return httpx.Response(200, json={"status": "completed"})
+
+    await video_gen.generate("a cat", "tall", 5, "480p", store, "tbc/mischief-1", poll_every=0,
+                             first_frame=b"\xff\xd8jpeg", transport=httpx.MockTransport(handler))
+    assert seen["aspect_ratio"] == "16:9" and seen["duration"] == 5
+    frame = seen["frame_images"][0]
+    assert frame["frame_type"] == "first_frame" and frame["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    assert video_gen.needs_frame("tbc/mischief-1") and not video_gen.needs_frame("heygen/heygen-video-1")

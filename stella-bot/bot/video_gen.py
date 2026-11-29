@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import time
 from typing import Any
@@ -23,7 +24,7 @@ DEFAULT_MODEL = "tbc/mischief-1"
 # что умеет модель: длины, качество, форма кадра, цена за секунду
 MODELS: dict[str, dict[str, Any]] = {
     "tbc/mischief-1": {"durations": [3, 5], "resolutions": ["480p", "720p"], "aspects": ["16:9"],
-                       "price": {"480p": 0.005, "720p": 0.01}},
+                       "price": {"480p": 0.005, "720p": 0.01}, "frame": True},
     "heygen/heygen-video-1": {"durations": None, "resolutions": ["480p", "768p", "1080p"], "aspects": None,
                               "price": {"480p": 0.02, "768p": 0.036, "1080p": 0.1, "2K": 0.1}},
 }
@@ -50,13 +51,18 @@ def fit(model: str, seconds: int, resolution: str, aspect: str) -> tuple[int, st
     return seconds, resolution, aspect
 
 
+def needs_frame(model: str) -> bool:
+    """Модель оживляет картинку (image-to-video): сначала рисуем первый кадр, потом из него — видео."""
+    return bool((MODELS.get(model.strip()) or {}).get("frame"))
+
+
 def estimate_cost(seconds: int, resolution: str, model: str = "heygen/heygen-video-1") -> float:
     price = (MODELS.get(model.strip()) or MODELS["heygen/heygen-video-1"])["price"]
     return round(seconds * price.get(resolution, max(price.values())), 3)
 
 
 async def generate(prompt: str, shape: str, seconds: int, resolution: str, store: Any, model: str, *,
-                   timeout: float = 600, poll_every: float = POLL_EVERY,
+                   timeout: float = 600, poll_every: float = POLL_EVERY, first_frame: bytes | None = None,
                    transport: httpx.AsyncBaseTransport | None = None) -> tuple[bytes, float | None]:
     """-> (байты mp4, цена в $ или None). Ключи OpenRouter — по очереди (лимит/перегрузка — следующий)."""
     keys = store.candidates("openrouter")
@@ -66,6 +72,9 @@ async def generate(prompt: str, shape: str, seconds: int, resolution: str, store
     seconds, resolution, aspect = fit(model, int(seconds), resolution, ASPECTS.get(shape, "9:16"))
     body = {"model": model, "prompt": prompt[:2000], "duration": seconds, "resolution": resolution,
             "aspect_ratio": aspect}
+    if first_frame:  # первый кадр (JPEG) — модель его оживляет
+        url = "data:image/jpeg;base64," + base64.b64encode(first_frame).decode()
+        body["frame_images"] = [{"type": "image_url", "image_url": {"url": url}, "frame_type": "first_frame"}]
     base = base_url_of("openrouter")
     errors: list[str] = []
     async with httpx.AsyncClient(timeout=60, transport=transport) as http:
@@ -82,6 +91,7 @@ async def generate(prompt: str, shape: str, seconds: int, resolution: str, store
                     await store.failed(item, f"видео: лимит/перегрузка ({resp.status_code})", 60)
                 continue
             if resp.status_code not in (200, 201, 202):
+                log.warning("видео: OpenRouter %s: %s", resp.status_code, resp.text[:500])
                 raise VideoGenError(f"OpenRouter {resp.status_code}: {resp.text[:200]}")
             job = resp.json()
             job_id = str(job.get("id") or "")
