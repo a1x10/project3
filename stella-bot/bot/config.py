@@ -144,6 +144,9 @@ class Settings:
     elevenlabs_tts_model: str = field(default_factory=lambda: _str("ELEVENLABS_TTS_MODEL", "eleven_multilingual_v2"))
     video_sound_enabled: bool = field(default_factory=lambda: _bool("VIDEO_SOUND_ENABLED", True))
     # звонки: служба caller (docker compose --profile calls) — WhatsApp Web + голосовой агент ElevenLabs
+    # звонки берёт служба caller: тогда Evolution не сбрасывает звонки (по умолчанию — если в COMPOSE_PROFILES есть calls)
+    calls_enabled: bool = field(default_factory=lambda: _bool(
+        "CALLS_ENABLED", "calls" in os.getenv("COMPOSE_PROFILES", "").replace(" ", "").split(",")))
     caller_url: str = field(default_factory=lambda: _str("CALLER_URL", "http://caller:8090"))
     video_watch_enabled: bool = field(default_factory=lambda: _bool("VIDEO_WATCH_ENABLED", True))
     video_watch_model: str = field(default_factory=lambda: _str("VIDEO_WATCH_MODEL", "bytedance-seed/seed-2-1-turbo"))

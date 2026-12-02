@@ -407,6 +407,15 @@ class Brain:
             await self.tell_owner(text)
         return url
 
+    async def apply_call_setting(self, on: bool | None = None) -> None:
+        """Звонки берёт служба caller — Evolution их не сбрасывает; иначе сбрасывает с «напишите, пожалуйста»."""
+        on = self.s.calls_enabled if on is None else on
+        try:
+            await self.evo.set_call_reject(not on)
+            log.info("звонки: %s", "берёт служба звонков" if on else "сбрасываются с сообщением")
+        except Exception as exc:
+            log.warning("не удалось поменять настройку звонков в Evolution: %s", exc)
+
     async def ensure_instance(self) -> None:
         """Создать инстанс (если нет) и прописать вебхук. Ошибки не валят бота — Evolution может ещё стартовать."""
         for attempt in range(30):
@@ -416,6 +425,7 @@ class Brain:
                     log.info("создан инстанс %s — подключите номер: python -m bot.setup --number ...",
                              self.s.evolution_instance)
                 await self.evo.set_webhook(self.s.webhook_url, self.s.webhook_secret)
+                await self.apply_call_setting()
                 inst = await self.evo.find_own_instance() or {}
                 if inst.get("ownerJid"):
                     await self.add_bot_jid(inst["ownerJid"])

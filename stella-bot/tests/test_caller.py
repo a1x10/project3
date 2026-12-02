@@ -206,3 +206,25 @@ async def test_call_in_separate_window(page, tmp_path, monkeypatch):
     await c.tick()
     assert await page.evaluate("!!window.ended")  # трубку положил в окне звонка
     assert c.calls[-1]["result"] == "агент закончил разговор"
+
+
+async def test_evolution_stops_rejecting_calls(brain):
+    seen = []
+
+    async def set_call_reject(reject):
+        seen.append(reject)
+
+    brain.evo.set_call_reject = set_call_reject
+    await brain.apply_call_setting(True)
+    await brain.apply_call_setting(False)
+    assert seen == [False, True]  # звонки берёт служба — Evolution не сбрасывает; выключили — снова сбрасывает
+
+
+def test_calls_enabled_from_compose_profiles(monkeypatch):
+    from bot.config import Settings
+
+    monkeypatch.delenv("CALLS_ENABLED", raising=False)
+    monkeypatch.setenv("COMPOSE_PROFILES", "panel,calls")
+    assert Settings().calls_enabled
+    monkeypatch.setenv("COMPOSE_PROFILES", "panel")
+    assert not Settings().calls_enabled

@@ -842,6 +842,9 @@ def build_router(get_brain: Callable[[Request], "Brain"]) -> APIRouter:
     @router.post("/calls/enable")
     async def calls_enable(request: Request, body: dict[str, Any], _: str = Depends(require_session)) -> dict[str, Any]:
         log.warning("панель: звонки %s", "включены" if body.get("on") else "выключены")
+        brain = get_brain(request)
+        brain.s.calls_enabled = bool(body.get("on"))
+        await brain.apply_call_setting(brain.s.calls_enabled)
         return await _caller(request, "POST", "/enable", {"on": bool(body.get("on"))})
 
     @router.get("/calls/screenshot")

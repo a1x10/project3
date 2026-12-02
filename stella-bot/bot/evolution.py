@@ -108,6 +108,13 @@ class Evolution:
             },
         )
 
+    async def set_call_reject(self, reject: bool) -> Any:
+        """Сбрасывать ли звонки с сообщением «не могу ответить». Звонки берёт служба caller — тогда не сбрасываем,
+        иначе WhatsApp рвёт звонок на всех устройствах сразу после ответа."""
+        return await self._call("POST", f"/settings/set/{self.instance}", json={
+            "rejectCall": reject, "msgCall": MSG_CALL if reject else "", "groupsIgnore": False,
+            "alwaysOnline": False, "readMessages": False, "readStatus": False, "syncFullHistory": False})
+
     async def set_webhook(self, url: str, secret: str) -> dict[str, Any]:
         headers = {"x-webhook-secret": secret} if secret else {}
         return await self._call(
