@@ -73,41 +73,69 @@ def env(name: str, default: str = "") -> str:
 
 
 # ---------- агент ElevenLabs ----------
-async def ensure_agent(http: httpx.AsyncClient, key: str, data_dir: Path) -> str:
-    """ID голосового агента: из ELEVENLABS_AGENT_ID, из data/caller/agent.json или создать нового «Стелла»."""
-    agent = env("ELEVENLABS_AGENT_ID")
-    if agent:
-        return agent
+MARK_PROMPT = """Ты — Марк, ленивый пацан-подросток. Тебе звонят в WhatsApp, и ты говоришь голосом.
+Говори по-русски, коротко и лениво, как обычный пацан по телефону: «ну», «чё», «давай», «лан». Одна-две фразы.
+Без мата. Ворчишь, но помогаешь нормально. Если не расслышал — переспроси.
+Вообще ты ИИ (тебя создал {creator}). Сам об этом не говоришь, но если тебя всерьёз и прямо спросят, живой ли ты,
+не ври. Не флиртуешь, не просишь личные данные, адреса и фото, не зовёшь встретиться. Если человек прощается —
+попрощайся и закончи разговор."""
+
+PERSONAS = {
+    "stella": {"name": "Стелла (звонки WhatsApp)", "first": "алло, это стелла", "prompt": VOICE_PROMPT,
+               "voice_env": "ELEVENLABS_VOICE_STELLA", "voice": "OowtKaZH9N7iuGbsd00l"},
+    "mark": {"name": "Марк (звонки WhatsApp)", "first": "алло, марк слушает", "prompt": MARK_PROMPT,
+             "voice_env": "ELEVENLABS_VOICE_MARK", "voice": "g1G73EpCIdK4HUyDiLYF"},
+}
+FALLBACK_MARK = "TX3LPaxmHKxFdv7VOQHJ"  # Liam — стандартный
+
+
+def call_persona(data_dir: Path) -> str:
+    """Кто отвечает на звонки — пишет бот (команда владельца «смени на марка»), файл data/caller/persona.json."""
+    try:
+        value = str(json.loads((data_dir / "persona.json").read_text()).get("persona") or "")
+    except (OSError, ValueError):
+        value = ""
+    return value if value in PERSONAS else "stella"
+
+
+async def ensure_agent(http: httpx.AsyncClient, key: str, data_dir: Path, persona: str = "stella") -> str:
+    """ID голосового агента для Стеллы или Марка: из data/caller/agent.json (если голос тот же) или создать нового."""
+    p = PERSONAS.get(persona, PERSONAS["stella"])
+    if persona == "stella" and env("ELEVENLABS_AGENT_ID"):
+        return env("ELEVENLABS_AGENT_ID")
+    voice = env(p["voice_env"]) or p["voice"]
     saved = data_dir / "agent.json"
     try:
-        agent = str(json.loads(saved.read_text()).get("agent_id") or "")
+        agents = json.loads(saved.read_text())
     except (OSError, ValueError):
-        agent = ""
-    if agent:
-        return agent
+        agents = {}
+    agents = agents if isinstance(agents, dict) else {}
+    mine = agents.get(persona)
+    if isinstance(mine, dict) and mine.get("id") and mine.get("voice") == voice:
+        return str(mine["id"])
     body = {
-        "name": "Стелла (звонки WhatsApp)",
+        "name": p["name"],
         "conversation_config": {
-            "agent": {"first_message": "алло, это стелла", "language": "ru",
-                      "prompt": {"prompt": env("CALL_AGENT_PROMPT")
-                                 or VOICE_PROMPT.format(creator=env("BOT_CREATOR", "Алексей"))}},
-            "tts": {"voice_id": env("ELEVENLABS_VOICE_STELLA", "YgmmbkawNYQtcjvCe8OM"),
-                    "model_id": "eleven_flash_v2_5"},
+            "agent": {"first_message": p["first"], "language": "ru",
+                      "prompt": {"prompt": (env("CALL_AGENT_PROMPT") if persona == "stella" else "")
+                                 or p["prompt"].format(creator=env("BOT_CREATOR", "Алексей"))}},
+            "tts": {"voice_id": voice, "model_id": "eleven_flash_v2_5"},
         },
     }
     resp = await http.post(f"{API}/convai/agents/create", json=body, headers={"xi-api-key": key})
     if resp.status_code == 400 and "voice_not_found" in resp.text:  # голос не добавлен в аккаунт — стандартный
-        log.warning("звонки: голоса %s нет в аккаунте ElevenLabs — беру стандартный голос",
-                    body["conversation_config"]["tts"]["voice_id"])
-        body["conversation_config"]["tts"]["voice_id"] = FALLBACK_VOICE
+        log.warning("звонки: голоса %s нет в аккаунте ElevenLabs — беру стандартный голос", voice)
+        body["conversation_config"]["tts"]["voice_id"] = FALLBACK_MARK if persona == "mark" else FALLBACK_VOICE
         resp = await http.post(f"{API}/convai/agents/create", json=body, headers={"xi-api-key": key})
     if resp.status_code not in (200, 201):
         raise RuntimeError(f"ElevenLabs не создал агента ({resp.status_code}): {resp.text[:200]}")
     agent = str(resp.json().get("agent_id") or "")
     if not agent:
         raise RuntimeError("ElevenLabs не вернул agent_id")
-    saved.write_text(json.dumps({"agent_id": agent}))
-    log.warning("звонки: создан голосовой агент ElevenLabs %s", agent)
+    agents = {k: v for k, v in agents.items() if k in PERSONAS}  # старый формат {"agent_id": …} — выкидываем
+    agents[persona] = {"id": agent, "voice": voice}
+    saved.write_text(json.dumps(agents))
+    log.warning("звонки: создан голосовой агент ElevenLabs %s (%s)", agent, persona)
     return agent
 
 
@@ -417,7 +445,9 @@ class Caller:
         watcher = asyncio.ensure_future(watch())
         try:
             async with httpx.AsyncClient(timeout=30) as http:
-                agent = await ensure_agent(http, self.key, self.data_dir)
+                persona = call_persona(self.data_dir)
+                log.warning("звонки: отвечает %s", "Марк" if persona == "mark" else "Стелла")
+                agent = await ensure_agent(http, self.key, self.data_dir, persona)
                 url = await signed_url(http, self.key, agent)
             record["result"] = await bridge(url, self.audio, stop, max_seconds=self.max_minutes * 60)
         except Exception as exc:

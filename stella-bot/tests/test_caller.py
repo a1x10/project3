@@ -141,7 +141,7 @@ async def test_phone_takes_call_and_hangs_up(page, tmp_path, monkeypatch):
     await c.tick()
     assert c.state == "ready" and not await page.evaluate("!!window.accepted")  # нет звонка — ничего не жмёт
 
-    async def fake_agent(http, key, data_dir):
+    async def fake_agent(http, key, data_dir, persona="stella"):
         return "agent1"
 
     async def fake_url(http, key, agent):
@@ -189,7 +189,7 @@ async def test_call_in_separate_window(page, tmp_path, monkeypatch):
     c = caller.Caller(Path(tmp_path), key="k")
     c.phone = phone
 
-    async def fake_agent(http, key, data_dir):
+    async def fake_agent(http, key, data_dir, persona="stella"):
         return "agent1"
 
     async def fake_url(http, key, agent):
@@ -261,4 +261,27 @@ async def test_agent_created_with_fallback_voice(tmp_path):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         assert await caller.ensure_agent(http, "k", Path(tmp_path)) == "ag1"
-    assert len(bodies) == 2 and json.loads((Path(tmp_path) / "agent.json").read_text())["agent_id"] == "ag1"
+        assert await caller.ensure_agent(http, "k", Path(tmp_path)) == "ag1"  # второй раз — из файла
+    saved = json.loads((Path(tmp_path) / "agent.json").read_text())
+    assert len(bodies) == 2 and saved["stella"]["id"] == "ag1"
+
+
+async def test_mark_agent_for_calls(tmp_path):
+    import httpx
+
+    bodies = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        bodies.append(body)
+        return httpx.Response(200, json={"agent_id": "ag-" + str(len(bodies))})
+
+    assert caller.call_persona(Path(tmp_path)) == "stella"
+    (Path(tmp_path) / "persona.json").write_text(json.dumps({"persona": "mark"}))
+    assert caller.call_persona(Path(tmp_path)) == "mark"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        mark = await caller.ensure_agent(http, "k", Path(tmp_path), "mark")
+        stella = await caller.ensure_agent(http, "k", Path(tmp_path), "stella")
+    assert mark != stella
+    assert bodies[0]["conversation_config"]["agent"]["first_message"] == "алло, марк слушает"
+    assert bodies[1]["conversation_config"]["tts"]["voice_id"] == "OowtKaZH9N7iuGbsd00l"

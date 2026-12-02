@@ -133,3 +133,21 @@ async def test_forget_chat_history_command(brain):
     await settle(brain)
     left = await brain.db.recent_messages(chat["id"], 50)
     assert [m["text"] for m in left] == ["всё, переписку забыла, начинаем с чистого листа"]
+
+
+async def test_owner_switches_in_dm_and_calls(brain):
+    import json
+    from pathlib import Path
+
+    from .conftest import OWNER
+
+    owner = f"{OWNER}@s.whatsapp.net"
+    await brain.handle_payload(upsert("смени на марка", chat=owner, sender=owner))
+    await settle(brain)
+    chat = await brain.db.get_chat_by_jid(brain.s.evolution_instance, owner)
+    assert await brain.personas.current(chat["id"]) == MARK
+    saved = json.loads((Path(brain.s.data_dir) / "caller" / "persona.json").read_text())
+    assert saved == {"persona": "mark"}  # и звонки теперь берёт Марк
+    assert any("марк" in (m.get("text") or "") for m in brain.evo.sent)
+    assert personas.switch_target("стелла смени модель на стеллу") == STELLA
+    assert wants_switch("смени на марка") and wants_switch("поменяй на стеллу")

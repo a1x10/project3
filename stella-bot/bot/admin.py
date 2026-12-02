@@ -263,7 +263,7 @@ EDITABLE: list[dict[str, Any]] = [
     {"key": "video_sound_enabled", "label": "Звук в видео нейросетью (ElevenLabs)", "type": "bool",
      "hint": "нужен ELEVENLABS_API_KEY в .env; без ключа видео без звука"},
     {"key": "elevenlabs_voice_stella", "label": "Голос Стеллы (ElevenLabs voice id)", "type": "text", "max_len": 60,
-     "hint": "по умолчанию YgmmbkawNYQtcjvCe8OM — Marusya G, живой разговорный"},
+     "hint": "по умолчанию OowtKaZH9N7iuGbsd00l; меняется и в голосовых, и в звонках (после перезапуска службы звонков)"},
     {"key": "elevenlabs_voice_mark", "label": "Голос Марка (ElevenLabs voice id)", "type": "text", "max_len": 60,
      "hint": "по умолчанию g1G73EpCIdK4HUyDiLYF — Egor, молодой и энергичный"},
     {"key": "video_watch_enabled", "label": "Смотрит присланные видео (отдельной моделью)", "type": "bool",

@@ -19,7 +19,7 @@ from .media import MediaFile
 log = logging.getLogger("stella.elevenlabs")
 
 API = "https://api.elevenlabs.io/v1"
-VOICE_STELLA = "YgmmbkawNYQtcjvCe8OM"  # Marusya G — тёплый, живой, как подруга
+VOICE_STELLA = "OowtKaZH9N7iuGbsd00l"  # голос Стеллы (выбран владельцем)
 VOICE_MARK = "g1G73EpCIdK4HUyDiLYF"  # Egor — молодой, энергичный
 # стандартные голоса — есть в любом аккаунте (если выбранный не добавлен в «Мои голоса»)
 FALLBACK_STELLA = "EXAVITQu4vr4xnSDxMaL"  # Sarah

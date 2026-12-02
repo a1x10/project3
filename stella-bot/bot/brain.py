@@ -607,11 +607,18 @@ class Brain:
                 self._decision(inc, "голос в голосовании за модель")
                 return
         if personas_on and inc.kind == "text":
-            from .personas import wants_switch
+            from .personas import switch_target, wants_switch
 
-            if wants_switch(body if addressed else inc.text or ""):
+            asked = body if addressed else inc.text or ""
+            if wants_switch(asked):
+                owner = self.s.is_admin(phone_of(sender.jid) or sender.phone)
+                target = switch_target(asked)
+                if not chat["is_group"] and target:  # в личке голосовать некому — сразу
+                    self._decision(inc, f"смена характера: {target}")
+                    await self.personas.switch_now(chat, target, by_owner=owner)
+                    return
                 self._decision(inc, "голосование: кто будет общаться")
-                await self.personas.start_vote(chat)
+                await self.personas.start_vote(chat, by_owner=owner)
                 return
         if addressed and inc.kind == "text":
             res = await self.commands.handle(inc, chat, sender, body, named=named)

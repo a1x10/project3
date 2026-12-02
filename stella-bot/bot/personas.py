@@ -27,8 +27,10 @@ TITLES = {STELLA: "Stella 3.0", MARK: "Mark 0.1"}
 VOTE_SECONDS = 15
 KV = "persona:{chat_id}"
 
-_SWITCH_RE = re.compile(r"(?:^|[\s,])(?:смени|поменяй|сменить|поменять|переключи)\w*\s+(?:модель|перса\w*|бота|характер)"
-                        r"(?:\s+на\s+\S+)?\s*[!.?]*\s*$", re.IGNORECASE)
+_SWITCH_RE = re.compile(r"(?:^|[\s,])(?:смени|поменяй|сменить|поменять|переключи)\w*\s+"
+                        r"(?:(?:модель|перса\w*|бота|характер)(?:\s+на\s+\S+)?|на\s+(?:марк\w*|стелл\w*|mark|stella))"
+                        r"\s*[!.?]*\s*$", re.IGNORECASE)
+_TARGET_RE = re.compile(r"\bна\s+(марк\w*|mark|стелл\w*|stella)", re.IGNORECASE)
 _VOTE_MARK = re.compile(r"^\s*(?:1|один|раз|mark|марк\w*)\s*[!.)]*\s*$", re.IGNORECASE)
 _VOTE_STELLA = re.compile(r"^\s*(?:2|два|stella|стелл\w*)\s*[!.)]*\s*$", re.IGNORECASE)
 
@@ -36,6 +38,25 @@ _VOTE_STELLA = re.compile(r"^\s*(?:2|два|stella|стелл\w*)\s*[!.)]*\s*$",
 def wants_switch(text: str) -> bool:
     """«смени модель», «смени модель на марка», «поменяй бота» — запустить голосование."""
     return bool(_SWITCH_RE.search(text or ""))
+
+
+def switch_target(text: str) -> str | None:
+    """«смени на марка» -> mark, «смени модель на стеллу» -> stella, просто «смени модель» -> None."""
+    m = _TARGET_RE.search(text or "")
+    if not m:
+        return None
+    return MARK if m.group(1).lower().startswith(("марк", "mark")) else STELLA
+
+
+def set_call_persona(data_dir: str, persona: str) -> None:
+    """Кто отвечает на звонки (служба caller читает data/caller/persona.json перед каждым звонком)."""
+    import json
+    from pathlib import Path
+
+    folder = Path(data_dir) / "caller"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "persona.json").write_text(json.dumps({"persona": persona}))
+    log.warning("звонки теперь берёт %s", TITLES.get(persona, persona))
 
 
 def parse_vote(text: str) -> str | None:
@@ -82,6 +103,7 @@ class Vote:
     started: float = field(default_factory=time.monotonic)
     votes: dict[str, str] = field(default_factory=dict)
     first: bool = False
+    by_owner: bool = False  # голосование начал владелец — результат и для звонков
 
 
 class Personas:
@@ -120,12 +142,19 @@ class Personas:
         vote.votes[sender_jid] = choice
         return True
 
-    async def start_vote(self, chat: dict[str, Any], *, first: bool = False) -> bool:
+    async def switch_now(self, chat: dict[str, Any], persona: str, *, by_owner: bool = False) -> None:
+        """Сразу, без голосования (личка: там один человек). Владелец — заодно и в звонках."""
+        await self.set(chat["id"], persona)
+        if by_owner:
+            set_call_persona(self.brain.s.data_dir, persona)
+        await self.brain.outbox.send_now(chat, GREETINGS[persona])
+
+    async def start_vote(self, chat: dict[str, Any], *, first: bool = False, by_owner: bool = False) -> bool:
         """Запустить голосование в чате (если уже идёт — ничего)."""
         if chat["jid"] in self.open:
             return False
         current = await self.get(chat["id"]) or STELLA
-        self.open[chat["jid"]] = Vote(chat=chat, current=current, first=first)
+        self.open[chat["jid"]] = Vote(chat=chat, current=current, first=first, by_owner=by_owner)
         self.brain.spawn(self._run(chat))
         return True
 
@@ -143,6 +172,8 @@ class Personas:
             won = winner(vote.votes, vote.current)
             changed = won != vote.current or vote.first
             await self.set(chat["id"], won)
+            if vote.by_owner:
+                set_call_persona(brain.s.data_dir, won)
             n = len(vote.votes)
             if changed:
                 line = f"голосов: {n}. {TITLES[won]} побеждает" if n else f"никто не проголосовал — остаётся {TITLES[won]}"

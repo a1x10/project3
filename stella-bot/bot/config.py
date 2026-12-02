@@ -139,7 +139,7 @@ class Settings:
     mark_can_leave: bool = field(default_factory=lambda: _bool("MARK_CAN_LEAVE", True))
     # ElevenLabs: голосовые живым голосом и звук в видео (ключ — только в .env)
     elevenlabs_api_key: str = field(default_factory=lambda: _str("ELEVENLABS_API_KEY"))
-    elevenlabs_voice_stella: str = field(default_factory=lambda: _str("ELEVENLABS_VOICE_STELLA", "YgmmbkawNYQtcjvCe8OM"))
+    elevenlabs_voice_stella: str = field(default_factory=lambda: _str("ELEVENLABS_VOICE_STELLA", "OowtKaZH9N7iuGbsd00l"))
     elevenlabs_voice_mark: str = field(default_factory=lambda: _str("ELEVENLABS_VOICE_MARK", "g1G73EpCIdK4HUyDiLYF"))
     elevenlabs_tts_model: str = field(default_factory=lambda: _str("ELEVENLABS_TTS_MODEL", "eleven_multilingual_v2"))
     video_sound_enabled: bool = field(default_factory=lambda: _bool("VIDEO_SOUND_ENABLED", True))
