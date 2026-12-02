@@ -133,6 +133,10 @@ class Settings:
     vision_enabled: bool = field(default_factory=lambda: _bool("VISION_ENABLED", True))
     vision_max_images: int = field(default_factory=lambda: _int("VISION_MAX_IMAGES", 3))
     # присланные видео смотрит отдельная модель (OpenRouter) и пересказывает — отвечает Стелла своей моделью
+    # Stella 3.0 / Mark 0.1: в каждом чате свой характер; перед первым разговором — голосование 15 с
+    personas_enabled: bool = field(default_factory=lambda: _bool("PERSONAS_ENABLED", True))
+    persona_vote_first: bool = field(default_factory=lambda: _bool("PERSONA_VOTE_FIRST", True))
+    mark_can_leave: bool = field(default_factory=lambda: _bool("MARK_CAN_LEAVE", True))
     video_watch_enabled: bool = field(default_factory=lambda: _bool("VIDEO_WATCH_ENABLED", True))
     video_watch_model: str = field(default_factory=lambda: _str("VIDEO_WATCH_MODEL", "bytedance-seed/seed-2-1-turbo"))
     video_watch_max_mb: int = field(default_factory=lambda: _int("VIDEO_WATCH_MAX_MB", 64))

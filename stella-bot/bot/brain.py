@@ -241,6 +241,10 @@ class Brain:
         self.commands = Commands(db, self.casino, self.stickers, evo, settings, group_admin=self.is_group_admin,
                                  panel_unlock=self.unlock_panel, giveaway_links=self.giveaway_links)
         self.system = system_prompt(settings)
+        from .personas import Personas, mark_prompt
+
+        self.personas = Personas(self)  # Stella 3.0 / Mark 0.1 — в каждом чате свой (голосованием)
+        self.system_mark = mark_prompt(settings, self.system)
         self.stems = name_stems(settings.bot_name)
         self.bot = BotIdentity(set())
         self.ambient_quiet = AMBIENT_QUIET
@@ -315,6 +319,9 @@ class Brain:
     def on_settings_changed(self) -> None:
         """Настройки поменяли в панели: пересобрать то, что от них зависит."""
         self.system = system_prompt(self.s)
+        from .personas import mark_prompt
+
+        self.system_mark = mark_prompt(self.s, self.system)
         self._make_voice()
         self._env_keys()
 
@@ -584,6 +591,18 @@ class Brain:
                 direct = (addressed or quoted_is_bot or mentions_name(inc.text, self.stems)
                           or any(jid_digits(j) in self.bot.digits() for j in inc.mentioned))
                 self.spawn(self._send_linked_video(chat, inc, links[0], direct=direct))
+        personas_on = getattr(self.s, "personas_enabled", True)
+        if personas_on and inc.kind == "text" and self.personas.voting(inc.chat_jid):
+            if self.personas.take_vote(inc.chat_jid, inc.sender_jid, inc.text or ""):
+                self._decision(inc, "голос в голосовании за модель")
+                return
+        if personas_on and inc.kind == "text":
+            from .personas import wants_switch
+
+            if wants_switch(body if addressed else inc.text or ""):
+                self._decision(inc, "голосование: кто будет общаться")
+                await self.personas.start_vote(chat)
+                return
         if addressed and inc.kind == "text":
             res = await self.commands.handle(inc, chat, sender, body, named=named)
             if res is not None:
@@ -606,6 +625,12 @@ class Brain:
             return
         if level != DIRECT and self.over_budget():
             self._decision(inc, "дневной бюджет исчерпан — отвечает только на прямые обращения")
+            return
+        if (level == DIRECT and getattr(self.s, "personas_enabled", True) and getattr(self.s, "persona_vote_first", True)
+                and await self.personas.get(chat["id"]) is None):
+            # первый разговор в этом чате — сначала чат выбирает, кто будет общаться (Марк или Стелла)
+            self._decision(inc, "первый разговор — голосование, кто будет общаться")
+            await self.personas.start_vote(chat, first=True)
             return
         if level == DIRECT:
             self._decision(inc, "обращение — отвечаю")
@@ -988,6 +1013,10 @@ class Brain:
     # ---------- ответ ----------
     async def _ambient_ok(self, chat: dict[str, Any], batch: list[tuple[Incoming, str]]) -> bool:
         level = chat.get("chime_level") or self.s.chime_default
+        from .personas import MARK
+
+        if level in ("rare", "normal") and await self.personas.current(chat["id"]) == MARK:
+            level = "chatty" if level == "normal" else "normal"  # Марк сам влезает в разговор чаще
         chance, cooldown, min_new = CHIME.get(level, CHIME["normal"])
         if chance <= 0:
             return False
@@ -1133,6 +1162,10 @@ class Brain:
             tool_ctx.untrusted = "files"
         tools = build_tools(self.db, self.casino, self.s, tool_ctx)
         tools += self._extra_tools(chat, tool_ctx, shared=shared)
+        if getattr(self.s, "personas_enabled", True):
+            from .personas import build_persona_tools
+
+            tools += build_persona_tools(self, chat, tool_ctx, await self.personas.current(chat["id"]))
         from .media_tools import LONG_VIDEO_TAG, wants_drawing, wants_long_video, wants_video
 
         draw_tool = next((t for t in tools if t.name == "draw_image"), None)
@@ -1156,7 +1189,8 @@ class Brain:
                        "английском; в тексте ответь коротко, вроде «щас нарисую».)")
         started = time.monotonic()
         llm_task = asyncio.create_task(
-            self.ask_llm(prompt=prompt, tools=tools, ctx=tool_ctx, retries=0 if mode == AMBIENT else 1, images=images)
+            self.ask_llm(prompt=prompt, tools=tools, ctx=tool_ctx, retries=0 if mode == AMBIENT else 1, images=images,
+                         system=await self.system_for(chat["id"]))
         )
         typing_task = None
         if mode in (DIRECT, CONTINUE):
@@ -1467,15 +1501,21 @@ class Brain:
         ctx.after.clear()
         return sent
 
+    async def system_for(self, chat_id: int) -> str:
+        """Системный промпт того, кто общается в этом чате (Стелла или Марк)."""
+        from .personas import MARK
+
+        return self.system_mark if await self.personas.current(chat_id) == MARK else self.system
+
     async def ask_llm(self, *, prompt: str, tools: list, ctx: ToolContext | None = None, retries: int = 0,
-                      images: list[Image] | None = None):
+                      images: list[Image] | None = None, system: str | None = None):
         """Вызов модели: не больше LLM_CONCURRENCY одновременно; при сбое — ещё попытка (если ничего не успело уйти)."""
         attempt = 0
         extra = {"images": images} if images else {}
         while True:
             try:
                 async with self.llm_slots:
-                    return await self.llm.ask(system=self.system, prompt=prompt, tools=tools,
+                    return await self.llm.ask(system=system or self.system, prompt=prompt, tools=tools,
                                               max_turns=self.s.llm_max_turns, **extra)
             except LLMRefusal:
                 raise
@@ -1605,6 +1645,12 @@ class Brain:
                 await self.initiative_tick()
             except Exception:
                 log.exception("ошибка в инициативе")
+            try:
+                from .personas import nag_tick
+
+                await nag_tick(self)  # Марк дёргает тех, кто замолчал
+            except Exception:
+                log.exception("ошибка: Марк и молчуны")
 
     async def initiative_tick(self, now: datetime | None = None) -> list[int]:
         """Решить, в какие группы Стелла сама напишет сейчас. Возвращает id чатов."""
@@ -1649,7 +1695,7 @@ class Brain:
                           actions=_ChatActions(self, chat))
         tools = [t for t in build_tools(self.db, self.casino, self.s, ctx) if t.name != "casino"]
         try:
-            reply = await self.ask_llm(prompt=prompt, tools=tools)
+            reply = await self.ask_llm(prompt=prompt, tools=tools, system=await self.system_for(chat["id"]))
         except LLMError as exc:
             log.warning("инициатива: модель не ответила: %s", exc)
             return False

@@ -316,6 +316,25 @@ class DB:
             )
             return res.rowcount or 0
 
+    async def quiet_members(self, chat_id: int, active_since: datetime, quiet_since: datetime,
+                            min_messages: int = 3) -> list[Person]:
+        """Кто писал в чат с active_since (не меньше min_messages раз), но замолчал с quiet_since."""
+        last = func.max(messages.c.created_at)
+        async with self.engine.connect() as conn:
+            rows = (await conn.execute(
+                select(messages.c.person_id, last.label("last_at"))
+                .where(messages.c.chat_id == chat_id, messages.c.role == "user", messages.c.person_id.is_not(None),
+                       messages.c.created_at >= active_since)
+                .group_by(messages.c.person_id)
+                .having(func.count() >= min_messages)
+                .having(last < quiet_since)
+            )).all()
+            ids = [r.person_id for r in rows]
+            if not ids:
+                return []
+            found = (await conn.execute(select(people).where(people.c.id.in_(ids)))).all()
+            return [_person(r) for r in found]
+
     async def count_user_messages(self, chat_id: int) -> int:
         async with self.engine.connect() as conn:
             return (
