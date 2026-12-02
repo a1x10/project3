@@ -745,10 +745,16 @@ class DB:
         async with self.engine.begin() as conn:
             await conn.execute(update(messages).where(messages.c.id == message_id).values(text=text))
 
-    async def clear_messages(self, chat_id: int) -> int:
-        """Стереть переписку чата (анкеты и факты о людях остаются). Возвращает, сколько сообщений удалено."""
+    async def clear_messages(self, chat_id: int, *, everything: bool = False) -> int:
+        """Стереть переписку чата и её заметки о чате. everything — ещё анкеты, факты и обиды в этом чате.
+        Возвращает, сколько сообщений удалено."""
         async with self.engine.begin() as conn:
             res = await conn.execute(delete(messages).where(messages.c.chat_id == chat_id))
+            await conn.execute(update(chats).where(chats.c.id == chat_id).values(notes=""))
+            if everything:
+                await conn.execute(delete(facts).where(facts.c.chat_id == chat_id))
+                await conn.execute(delete(profiles).where(profiles.c.chat_id == chat_id))
+                await conn.execute(delete(grudges).where(grudges.c.chat_id == chat_id))
             return res.rowcount or 0
 
     async def recent_messages(self, chat_id: int, limit: int) -> list[dict[str, Any]]:

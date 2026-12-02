@@ -285,3 +285,10 @@ async def test_mark_agent_for_calls(tmp_path):
     assert mark != stella
     assert bodies[0]["conversation_config"]["agent"]["first_message"] == "алло, марк слушает"
     assert bodies[1]["conversation_config"]["tts"]["voice_id"] == "OowtKaZH9N7iuGbsd00l"
+
+
+def test_group_call_buttons_match():
+    import re
+
+    assert re.match(caller.ACCEPT, "Join", re.I) and re.match(caller.ACCEPT, "Присоединиться", re.I)
+    assert re.match(caller.DECLINE, "Ignore", re.I) and not re.match(caller.ACCEPT, "Reply", re.I)

@@ -32,13 +32,14 @@ log = logging.getLogger("stella.caller")
 
 API = "https://api.elevenlabs.io/v1"
 PORT = 8090
-ACCEPT = r"^(accept|answer|accept call|answer call|принять|ответить|принять звонок|ответить на звонок)$"
+ACCEPT = (r"^(accept|answer|accept call|answer call|join|join call|принять|ответить|принять звонок|"
+          r"ответить на звонок|присоединиться|войти в звонок)$")
 END = r"^(end call|hang up|leave call|завершить|завершить звонок|положить трубку|сбросить)$"
 # признак идущего звонка: кнопка «завершить» или микрофон
 IN_CALL = (r"^(end call|hang up|leave call|завершить|завершить звонок|положить трубку|сбросить|mute|unmute|"
            r"mute microphone|unmute microphone|turn off microphone|turn on microphone|выключить микрофон|"
            r"включить микрофон)$")
-DECLINE = r"^(decline|decline call|reject|отклонить|отклонить звонок)$"
+DECLINE = r"^(decline|decline call|reject|ignore|dismiss|отклонить|отклонить звонок|игнорировать|не сейчас)$"
 USE_HERE = r"^(use here|использовать здесь)$"
 FALLBACK_VOICE = "EXAVITQu4vr4xnSDxMaL"  # Sarah — стандартный голос, есть в любом аккаунте ElevenLabs
 CHUNK = 3200  # 100 мс PCM 16 кГц 16 бит моно

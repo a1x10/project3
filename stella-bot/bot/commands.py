@@ -94,14 +94,19 @@ class Commands:
                 return CasinoResult(["я снова здесь" if was_paused else "я здесь"])
 
         # --- забыть переписку чата (анкеты и факты остаются): админ группы или владелец ---
-        if re.fullmatch(r"(забудь|очисти|сотри|сбрось)\s+(переписку|чат|историю|историю чата|память чата)", t):
+        m = re.fullmatch(r"(забудь|очисти|сотри|сбрось)\s+(переписку|чат|историю|историю чата|память чата|"
+                         r"вс[её]|всю память|память)", t)
+        if m:
             if chat["is_group"] and not await self._is_admin(chat, sender, admin):
                 return CasinoResult(["это может только админ группы"])
             if not chat["is_group"] and not named:
                 return None
-            n = await self.db.clear_messages(chat_id)
-            log.warning("чат %s: переписка стёрта по команде (%d сообщений)", chat_id, n)
-            return CasinoResult(["всё, переписку забыла, начинаем с чистого листа"])
+            everything = m.group(2) in ("всё", "все", "всю память", "память")
+            n = await self.db.clear_messages(chat_id, everything=everything)
+            log.warning("чат %s: %s стёрто по команде (%d сообщений)", chat_id,
+                        "всё" if everything else "переписка и заметки", n)
+            return CasinoResult(["всё, забыла и переписку, и всё про вас в этом чате — с чистого листа" if everything
+                                 else "всё, переписку забыла, начинаем с чистого листа"])
 
         # --- панель: снять блокировку подбора паролей (только владелец/админы из .env, только в личке) ---
         if re.fullmatch(r"разблокируй панель", t) and self.panel_unlock is not None:

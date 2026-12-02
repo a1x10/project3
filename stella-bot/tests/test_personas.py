@@ -151,3 +151,25 @@ async def test_owner_switches_in_dm_and_calls(brain):
     assert any("марк" in (m.get("text") or "") for m in brain.evo.sent)
     assert personas.switch_target("стелла смени модель на стеллу") == STELLA
     assert wants_switch("смени на марка") and wants_switch("поменяй на стеллу")
+
+
+async def test_forget_clears_her_chat_notes_and_everything(brain):
+    from .conftest import OWNER
+
+    owner = f"{OWNER}@s.whatsapp.net"
+    brain.llm.queue = ["ок"]
+    await brain.handle_payload(upsert("стелла привет", chat=owner, sender=owner))
+    await settle(brain)
+    chat = await brain.db.get_chat_by_jid(brain.s.evolution_instance, owner)
+    await brain.db.update_chat(chat["id"], notes="горжусь собой кнщ тяжёлое ядро")
+    person = (await brain.db.chat_members(chat["id"], limit=5))[0]
+    await brain.db.add_fact(person.id, chat["id"], "любит майн", "tool", 50)
+    await brain.db.update_profile(person.id, chat["id"], {"игры": "майн"})
+    await brain.handle_payload(upsert("стелла забудь переписку", chat=owner, sender=owner))
+    await settle(brain)
+    chat = await brain.db.get_chat_by_jid(brain.s.evolution_instance, owner)
+    assert not chat.get("notes")  # её заметки о чате — тоже стёрты
+    assert await brain.db.get_profile(person.id, chat["id"])  # анкеты остались
+    await brain.handle_payload(upsert("стелла забудь всё", chat=owner, sender=owner))
+    await settle(brain)
+    assert not await brain.db.get_profile(person.id, chat["id"])
