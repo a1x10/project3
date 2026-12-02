@@ -141,8 +141,16 @@ def _rate(fmt: str, default: int = 16000) -> int:
     return int(m.group(1)) if m else default
 
 
+def _peak(chunk: bytes) -> int:
+    import array
+
+    a = array.array("h")
+    a.frombytes(chunk[: len(chunk) - len(chunk) % 2])
+    return max((abs(x) for x in a), default=0)
+
+
 async def bridge(url: str, audio: Any, stop: asyncio.Event, *, max_seconds: float,
-                 connect: Callable[..., Any] | None = None) -> str:
+                 connect: Callable[..., Any] | None = None, silence_seconds: float = 45) -> str:
     """Разговор: голос звонящего → агенту, голос агента → в звонок. -> почему закончился."""
     if connect is None:
         import websockets
@@ -151,12 +159,16 @@ async def bridge(url: str, audio: Any, stop: asyncio.Event, *, max_seconds: floa
     rec = player = pump_task = None
     out_rate = 16000
     deadline = time.monotonic() + max_seconds
+    stats = {"heard": 0, "said": 0, "last_sound": time.monotonic()}
     async with connect(url, max_size=None) as ws:
         await ws.send(json.dumps({"type": "conversation_initiation_client_data"}))
 
         async def pump(proc: Any) -> None:
             while True:
                 chunk = await proc.stdout.readexactly(CHUNK)
+                if _peak(chunk) > 500:  # звонящий что-то говорит
+                    stats["heard"] += 1
+                    stats["last_sound"] = time.monotonic()
                 await ws.send(json.dumps({"user_audio_chunk": base64.b64encode(chunk).decode()}))
 
         try:
@@ -165,6 +177,8 @@ async def bridge(url: str, audio: Any, stop: asyncio.Event, *, max_seconds: floa
                     return "звонящий положил трубку"
                 if time.monotonic() > deadline:
                     return "звонок длиннее лимита"
+                if time.monotonic() - stats["last_sound"] > silence_seconds:
+                    return f"тишина {int(silence_seconds)} с (звонящего не слышно)"
                 if pump_task is not None and pump_task.done():
                     exc = pump_task.exception()
                     if exc is not None and not isinstance(exc, asyncio.IncompleteReadError):
@@ -187,9 +201,15 @@ async def bridge(url: str, audio: Any, stop: asyncio.Event, *, max_seconds: floa
                     in_rate = _rate(str(meta.get("user_input_audio_format") or ""))
                     rec = await audio.record(in_rate)
                     pump_task = asyncio.ensure_future(pump(rec))
+                    log.warning("звонки: агент подключился (звук от агента %s, к агенту %s)",
+                                meta.get("agent_output_audio_format"), meta.get("user_input_audio_format"))
                 elif kind == "audio":
                     data = base64.b64decode((msg.get("audio_event") or {}).get("audio_base_64") or "")
                     if data:
+                        stats["said"] += 1
+                        stats["last_sound"] = time.monotonic()
+                        if stats["said"] == 1:
+                            log.warning("звонки: агент заговорил — играю его голос в звонок")
                         if player is None or player.returncode is not None:
                             player = await audio.play(out_rate)
                         player.stdin.write(data)
@@ -197,10 +217,17 @@ async def bridge(url: str, audio: Any, stop: asyncio.Event, *, max_seconds: floa
                 elif kind == "interruption":  # звонящий перебил — сбрасываем недоигранное
                     _kill(player)
                     player = None
+                elif kind == "user_transcript":
+                    said = (msg.get("user_transcription_event") or {}).get("user_transcript")
+                    log.warning("звонки: агент услышал: %s", str(said or "")[:120])
+                elif kind == "agent_response":
+                    said = (msg.get("agent_response_event") or {}).get("agent_response")
+                    log.warning("звонки: агент ответил: %s", str(said or "")[:120])
                 elif kind == "ping":
                     event = (msg.get("ping_event") or {}).get("event_id")
                     await ws.send(json.dumps({"type": "pong", "event_id": event}))
         finally:
+            log.warning("звонки: кусков голоса звонящего %d, кусков голоса агента %d", stats["heard"], stats["said"])
             if pump_task is not None:
                 pump_task.cancel()
             _kill(rec)
@@ -350,19 +377,23 @@ class Caller:
                 break
             await asyncio.sleep(0.5)
         else:
-            record["result"] = "трубку взяла, но звонок не распознался"
-            log.warning("звонки: после «Принять» не вижу звонка; кнопки на экране: %s", await phone.buttons())
-            return
+            log.warning("звонки: после «Принять» не вижу кнопок звонка; кнопки на экране: %s", await phone.buttons())
+            if await phone.find(ACCEPT) is not None:
+                record["result"] = "не получилось взять трубку"
+                return
+            log.warning("звонки: «Принять» пропало — считаю, что звонок идёт (закончу по тишине)")
         self.state, self.detail = "in_call", "говорю"
         stop = asyncio.Event()
 
         async def watch() -> None:
-            misses = 0
+            misses, seen = 0, False
             while not stop.is_set():
                 await asyncio.sleep(1)
-                misses = 0 if await phone.in_call() else misses + 1
-                if misses >= 3:  # 3 секунды подряд нет звонка — значит, положили трубку
-                    stop.set()
+                now_in = await phone.in_call()
+                seen = seen or now_in
+                misses = 0 if now_in else misses + 1
+                if seen and misses >= 3:  # 3 секунды подряд нет звонка — положили трубку
+                    stop.set()  # (если кнопки звонка так и не нашлись — конец по тишине)
 
         watcher = asyncio.ensure_future(watch())
         try:

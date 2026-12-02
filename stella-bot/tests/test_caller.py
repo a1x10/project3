@@ -228,3 +228,20 @@ def test_calls_enabled_from_compose_profiles(monkeypatch):
     assert Settings().calls_enabled
     monkeypatch.setenv("COMPOSE_PROFILES", "panel")
     assert not Settings().calls_enabled
+
+
+async def test_bridge_hangs_up_on_silence():
+    ws = FakeWS([{"type": "conversation_initiation_metadata", "conversation_initiation_metadata_event":
+                  {"agent_output_audio_format": "pcm_16000", "user_input_audio_format": "pcm_16000"}}]
+                + [{"type": "ping", "ping_event": {"event_id": i}} for i in range(200)])
+
+    class Quiet(FakeAudio):
+        async def record(self, rate):
+            p = FakeProc()
+            for _ in range(5):
+                p.stdout.feed_data(b"\x00\x00" * (caller.CHUNK // 2))
+            return p
+
+    reason = await caller.bridge("wss://x", Quiet(), asyncio.Event(), max_seconds=30,
+                                 connect=lambda *a, **k: ws, silence_seconds=0.3)
+    assert reason.startswith("тишина")
