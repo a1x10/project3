@@ -321,6 +321,7 @@ class Caller:
     calls: list[dict[str, Any]] = field(default_factory=list)
     max_minutes: float = 10
     max_per_day: int = 30
+    _hinted: float = -1e9
 
     def __post_init__(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -347,13 +348,20 @@ class Caller:
         if phone is None:
             return
         await phone.click(USE_HERE)  # «WhatsApp открыт в другом окне» — забираем себе
-        if not await phone.ready():
-            self.state = "need_qr" if await phone.qr_png() else "starting"
-            self.detail = "отсканируй QR-код номером Стеллы" if self.state == "need_qr" else "WhatsApp Web загружается"
+        ringing = await phone.ringing()  # звонок ищем всегда — даже если главный экран не узнали
+        if not ringing and await phone.find(ACCEPT) is not None and time.monotonic() - self._hinted > 30:
+            self._hinted = time.monotonic()
+            log.warning("звонки: вижу «Принять», но нет «Отклонить» — кнопки: %s", await phone.buttons())
+        if not ringing and not await phone.ready():
+            self._set("need_qr" if await phone.qr_png() else "starting",
+                      "отсканируй QR-код номером Стеллы" if await phone.qr_png() else "WhatsApp Web загружается")
             return
-        self.state = "ready" if self.enabled else "off"
-        self.detail = "жду звонков" if self.enabled else "звонки выключены"
-        if not self.enabled or not await phone.ringing():
+        if not ringing:
+            self._set("ready" if self.enabled else "off", "жду звонков" if self.enabled else "звонки выключены")
+            return
+        log.warning("звонки: входящий звонок")
+        if not self.enabled:
+            self.detail = "звонят, но звонки выключены"
             return
         if not self.key:
             self.detail = "звонят, но нет ключа ElevenLabs (ELEVENLABS_API_KEY)"
@@ -362,6 +370,11 @@ class Caller:
             self.detail = f"звонят, но на сегодня лимит {self.max_per_day} звонков"
             return
         await self.handle_call()
+
+    def _set(self, state: str, detail: str) -> None:
+        if state != self.state:
+            log.warning("звонки: состояние — %s (%s)", state, detail)
+        self.state, self.detail = state, detail
 
     async def handle_call(self) -> None:
         phone = self.phone
@@ -499,6 +512,7 @@ async def main() -> None:
             args=["--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
                   "--disable-features=MediaSessionService"],
             permissions=["microphone", "notifications"])
+        ctx.on("page", lambda p: log.warning("звонки: открылось новое окно браузера %s", p.url))
         page = ctx.pages[0] if ctx.pages else await ctx.new_page()
         await page.goto("https://web.whatsapp.com/", wait_until="domcontentloaded", timeout=120000)
         caller.phone = Phone(page, ctx)
