@@ -36,6 +36,7 @@ class FakeEvo:
 
 
 async def test_only_own_messages_profile_and_hint(brain, monkeypatch):
+    brain.s.my_style_enabled = True  # по умолчанию выключено (слабые модели несут кашу) — тут проверяем включённый
     monkeypatch.setattr(my_style, "STABLE_FOR", 0)
     monkeypatch.setattr(my_style.asyncio, "sleep", lambda *_: settle_sleep())
     ms = MyStyle(brain)
@@ -68,6 +69,7 @@ def test_records_shapes():
 
 
 async def test_style_reaches_prompt_and_panel(panel, brain):  # noqa: F811
+    brain.s.my_style_enabled = True
     await brain.db.kv_set(my_style.KV, json.dumps({"profile": "пишет капсом", "samples": ["ЖЕСТЬ"], "count": 50}))
     brain.llm.queue = ["ок"]
     await brain.handle_payload(upsert("стелла привет", chat=VASYA, sender=VASYA))

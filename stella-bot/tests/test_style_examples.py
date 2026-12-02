@@ -24,6 +24,7 @@ async def test_hint_samples_within_budget():
 
 
 async def test_examples_reach_the_model_and_panel_flow(panel, brain):  # noqa: F811
+    brain.s.style_examples_enabled = True  # по умолчанию выключено
     h = auth((await login(panel)).json()["token"])
     r = await panel.post("/admin/api/style", json={"kind": "meme", "text": "это база, а это кринж 💀"}, headers=h)
     assert r.status_code == 200 and r.json()["item"]["kind_name"] == "мемы и шутки"

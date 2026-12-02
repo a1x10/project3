@@ -1149,7 +1149,7 @@ class Brain:
                 extra_hint = (extra_hint + " " + context_hint(self, outreach)).strip()
         from .style_examples import STORE as STYLE
 
-        style = STYLE.hint(self.rng)
+        style = STYLE.hint(self.rng) if getattr(self.s, "style_examples_enabled", False) else ""
         if style:  # живые примеры переписок, словечек и мемов — для тона
             extra_hint = (extra_hint + "\n\n" + style).strip()
         mine = await self.my_style.hint(self.rng)
