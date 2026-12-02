@@ -104,14 +104,20 @@ def similar(a: str, b: str) -> bool:
     return SequenceMatcher(None, a, b).ratio() >= 0.85
 
 
+ACKS = {"ок", "окей", "ага", "да", "нет", "не", "лол", "хах", "хаха", "ахах", "ахахах", "пон", "ясно", "норм",
+        "ну", "ладно", "лан", "хз", "угу", "мм", "о", "оо", "спс", "пж", "го", "))", ")"}
+# куски лога чата, которые модель иногда переписывает в ответ: «★ [23:19] Лёша [p2]: …», «Лёша [p2]: …»
+_LOG_TAIL_RE = re.compile(r"\s*(?:★\s*)?\[\d{1,2}:\d{2}\].*$|\s*\S+\s\[p\d+\]:.*$")
+
+
 def drop_repeats(segments: list[Segment], said_before: list[str]) -> list[Segment]:
     """Убрать строки, которые повторяют друг друга или то, что она уже писала в этом чате недавно."""
     out: list[Segment] = []
     kept: list[str] = []
     for s in segments:
         if s.kind == "text":
-            # «ок», «ага», «да» — можно сколько угодно; повтором считаются фразы подлиннее
-            again = len(norm_line(s.value)) >= 12 and any(similar(s.value, x) for x in said_before)
+            # «ок», «ага», «да» — можно сколько угодно; остальное, что уже говорила недавно, — повтор
+            again = norm_line(s.value) not in ACKS and any(similar(s.value, x) for x in said_before)
             if again or any(similar(s.value, x) for x in kept):
                 continue
             kept.append(s.value)
@@ -128,6 +134,7 @@ def parse_reply(text: str, max_bubbles: int = 6) -> list[Segment]:
         if _SOURCES_RE.match(raw_line):
             break  # дальше — список источников
         raw_line = _MD_LINK_RE.sub(r"\1 \2", raw_line)
+        raw_line = _LOG_TAIL_RE.sub("", raw_line)  # переписанный кусок лога — не её слова
         for piece in _TOKEN_RE.split(raw_line):
             if not piece.strip():
                 continue
@@ -155,8 +162,8 @@ def parse_reply(text: str, max_bubbles: int = 6) -> list[Segment]:
                 if tail is None:
                     tail = Segment("text", s.value)
                     result.append(tail)
-                else:
-                    tail.value += " " + s.value
+                else:  # с новой строки в том же сообщении — а не каша в одну строку
+                    tail.value += "\n" + s.value
                 continue
         elif s.kind == "sticker":
             if seen_sticker:

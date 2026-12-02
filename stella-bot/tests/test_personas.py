@@ -173,3 +173,8 @@ async def test_forget_clears_her_chat_notes_and_everything(brain):
     await brain.handle_payload(upsert("стелла забудь всё", chat=owner, sender=owner))
     await settle(brain)
     assert not await brain.db.get_profile(person.id, chat["id"])
+
+
+def test_loose_votes():
+    assert parse_vote("давай 1") == MARK and parse_vote("го 2!") == STELLA and parse_vote("за марка") == MARK
+    assert parse_vote("1 и 2") is None and parse_vote("давай завтра в 1 час") is None

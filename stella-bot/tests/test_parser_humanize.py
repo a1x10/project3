@@ -90,3 +90,19 @@ def test_repeats_are_dropped():
     left = drop_repeats(parse_reply("ну я же говорила, перезагрузи телефон\nа ещё глянь настройки"),
                         ["ну я же говорила — перезагрузи телефон"])
     assert [s.value for s in left] == ["а ещё глянь настройки"]
+
+
+def test_echoed_log_and_short_repeats_are_cut():
+    from bot.humanize import drop_repeats, parse_reply
+
+    segs = parse_reply("сделал меня алексей хз ★ [23:19] Лёша [p2]: Ура работает\nну ок")
+    assert [s.value for s in segs] == ["сделал меня алексей хз", "ну ок"]
+    again = drop_repeats(parse_reply("ну бля\nок\nпереключаюсь"), ["ну бля", "ок", "переключаюсь"])
+    assert [s.value for s in again] == ["ок"]  # «ок» можно повторять, остальное — нет
+
+
+def test_extra_lines_go_on_new_lines_not_mush():
+    from bot.humanize import parse_reply
+
+    segs = parse_reply("раз\nдва\nтри\nчетыре", max_bubbles=3)
+    assert [s.value for s in segs] == ["раз", "два", "три\nчетыре"]

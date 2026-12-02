@@ -31,8 +31,9 @@ _SWITCH_RE = re.compile(r"(?:^|[\s,])(?:смени|поменяй|сменить
                         r"(?:(?:модель|перса\w*|бота|характер)(?:\s+на\s+\S+)?|на\s+(?:марк\w*|стелл\w*|mark|stella))"
                         r"\s*[!.?]*\s*$", re.IGNORECASE)
 _TARGET_RE = re.compile(r"\bна\s+(марк\w*|mark|стелл\w*|stella)", re.IGNORECASE)
-_VOTE_MARK = re.compile(r"^\s*(?:1|один|раз|mark|марк\w*)\s*[!.)]*\s*$", re.IGNORECASE)
-_VOTE_STELLA = re.compile(r"^\s*(?:2|два|stella|стелл\w*)\s*[!.)]*\s*$", re.IGNORECASE)
+# голос: «1», «давай 1», «за марка», «го 2!» — короткое сообщение, которое кончается выбором
+_VOTE_MARK = re.compile(r"^\s*(?:[а-яёa-z]+\s+){0,2}(?:1|один|mark|марк\w*)\s*[!.)]*\s*$", re.IGNORECASE)
+_VOTE_STELLA = re.compile(r"^\s*(?:[а-яёa-z]+\s+){0,2}(?:2|два|stella|стелл\w*)\s*[!.)]*\s*$", re.IGNORECASE)
 
 
 def wants_switch(text: str) -> bool:
