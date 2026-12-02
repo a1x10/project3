@@ -502,7 +502,7 @@
     else if (name === "chats") { if (S.chat) loadMessages(); else loadChats(); }
     else if (name === "people") loadPeopleTab();
     else if (name === "keys") loadKeys(false);
-    else if (name === "settings") { if (!S.settingsDirty) loadSettings(); loadStyle(); loadMyStyle(); }
+    else if (name === "settings") { if (!S.settingsDirty) loadSettings(); loadStyle(); loadMyStyle(); loadCalls(); }
     else if (name === "log") loadLog(false);
   }
   function onTabKey(e) {
@@ -1347,6 +1347,50 @@
         } catch (e) { if (!e.handled) await loadMyStyle(); }
       }, 15000);
     } else if (MS_BUSY.has(state) && S.tab === "settings") S.msTimer = setTimeout(() => loadMyStyle(), 4000);
+  }
+  // ---------- звонки: WhatsApp Web на сервере берёт трубку, говорит агент ElevenLabs ----------
+  const CALL_STATES = { starting: "запускается", need_qr: "нужно войти по QR", ready: "ждёт звонков",
+    in_call: "сейчас разговаривает", off: "выключены", error: "ошибка", not_running: "служба не запущена" };
+  async function loadCalls(shot) {
+    const box = $("calls-body");
+    if (!box) return;
+    let r;
+    try {
+      r = await api("GET", "/calls");
+    } catch (e) {
+      if (e.handled) return;
+      if (e.status === 404) setKids(box, h("h3", { class: "card-title", text: "Звонки" }),
+        h("p", { class: "muted small", text: "Обнови бота на сервере — этот раздел появится." }));
+      else showError(e);
+      return;
+    }
+    const state = String(r.state || "not_running");
+    const kids = [h("h3", { class: "card-title", text: "Звонки" }),
+      h("p", { class: "muted small", text: "Стелле звонят в WhatsApp — она сама берёт трубку и говорит голосом (агент ElevenLabs). Вход — QR-кодом номера Стеллы: WhatsApp → Настройки → Связанные устройства → Привязать." }),
+      h("p", { class: state === "error" ? "small bad-text" : "small", text: "Состояние: " + (CALL_STATES[state] || state) + (r.detail ? " — " + valueText(r.detail) : "") })];
+    if (state === "not_running") {
+      kids.push(h("p", { class: "muted small", text: "Запусти на сервере: docker compose --profile calls up -d" }));
+    } else {
+      if (typeof r.qr === "string" && r.qr.startsWith("data:image/")) kids.push(h("img", { src: r.qr, alt: "QR-код для WhatsApp", class: "ms-qr" }));
+      if (!r.has_key) kids.push(h("p", { class: "small bad-text", text: "Нет ключа ElevenLabs: добавь ELEVENLABS_API_KEY в .env на сервере." }));
+      kids.push(h("p", { class: "muted small", text: "Звонков сегодня: " + (Number(r.today) || 0) }));
+      const recent = Array.isArray(r.recent) ? r.recent.slice().reverse() : [];
+      for (const c of recent.slice(0, 5)) kids.push(h("p", { class: "small", text: `${valueText(c.at)} — ${Number(c.seconds) || 0} с — ${valueText(c.result)}` }));
+      const toggle = h("button", { type: "button", class: "btn " + (r.enabled ? "danger" : "primary"), text: r.enabled ? "Выключить звонки" : "Включить звонки" });
+      toggle.addEventListener("click", () => busy(toggle, async () => { await api("POST", "/calls/enable", { on: !r.enabled }); await loadCalls(); }));
+      const look = h("button", { type: "button", class: "btn ghost", text: "Скриншот браузера" });
+      look.addEventListener("click", () => busy(look, async () => {
+        const s = await api("GET", "/calls/screenshot");
+        await loadCalls(typeof s.png === "string" && s.png.startsWith("data:image/") ? s.png : null);
+      }));
+      const reload = h("button", { type: "button", class: "btn ghost", text: "Перезагрузить WhatsApp" });
+      reload.addEventListener("click", () => busy(reload, async () => { await api("POST", "/calls/reload"); toast("Перезагружаю"); await loadCalls(); }));
+      kids.push(h("div", { class: "btn-row" }, [toggle, look, reload]));
+      if (shot) kids.push(h("img", { src: shot, alt: "Что сейчас в браузере", class: "calls-shot" }));
+    }
+    setKids(box, ...kids);
+    clearTimeout(S.callsTimer);
+    if (S.tab === "settings" && ["need_qr", "starting", "in_call"].includes(state)) S.callsTimer = setTimeout(() => loadCalls(), 10000);
   }
   // ---------- как общаются ребята: примеры переписок, словечек и мемов ----------
   async function loadStyle() {

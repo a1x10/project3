@@ -1,0 +1,172 @@
+import asyncio
+import base64
+import json
+from pathlib import Path
+
+import pytest
+
+from bot import caller
+
+
+class FakeProc:
+    def __init__(self, chunks=0):
+        self.returncode = None
+        self.stdout = asyncio.StreamReader()
+        for _ in range(chunks):
+            self.stdout.feed_data(b"\x01\x00" * (caller.CHUNK // 2))
+        self.written = bytearray()
+        proc = self
+
+        class W:
+            def write(self, d):
+                proc.written += d
+
+            async def drain(self):
+                pass
+        self.stdin = W()
+
+    def kill(self):
+        self.returncode = -9
+
+
+class FakeAudio:
+    def __init__(self):
+        self.recs, self.players, self.rates = [], [], []
+
+    async def record(self, rate):
+        self.rates.append(("in", rate))
+        p = FakeProc(chunks=3)
+        self.recs.append(p)
+        return p
+
+    async def play(self, rate):
+        self.rates.append(("out", rate))
+        p = FakeProc()
+        self.players.append(p)
+        return p
+
+
+class FakeWS:
+    def __init__(self, incoming):
+        self.incoming = list(incoming)
+        self.sent = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def send(self, data):
+        self.sent.append(json.loads(data))
+
+    async def recv(self):
+        await asyncio.sleep(0.01)
+        if not self.incoming:
+            raise ConnectionError("closed")
+        return json.dumps(self.incoming.pop(0))
+
+
+async def test_bridge_streams_both_ways():
+    audio_b64 = base64.b64encode(b"\x02\x00" * 100).decode()
+    ws = FakeWS([
+        {"type": "conversation_initiation_metadata", "conversation_initiation_metadata_event":
+            {"agent_output_audio_format": "pcm_22050", "user_input_audio_format": "pcm_16000"}},
+        {"type": "ping", "ping_event": {"event_id": 7}},
+        {"type": "audio", "audio_event": {"audio_base_64": audio_b64}},
+        {"type": "interruption"},
+        {"type": "audio", "audio_event": {"audio_base_64": audio_b64}},
+    ])
+    audio = FakeAudio()
+    reason = await caller.bridge("wss://x", audio, asyncio.Event(), max_seconds=10, connect=lambda *a, **k: ws)
+    assert reason == "агент закончил разговор"
+    assert ws.sent[0] == {"type": "conversation_initiation_client_data"}
+    assert {"type": "pong", "event_id": 7} in ws.sent
+    assert any("user_audio_chunk" in m for m in ws.sent)  # голос звонящего ушёл агенту
+    assert ("in", 16000) in audio.rates and ("out", 22050) in audio.rates
+    assert len(audio.players) == 2 and audio.players[0].returncode == -9  # перебили — старый звук сброшен
+    assert len(audio.players[1].written) == 200
+
+
+async def test_bridge_stops_when_caller_hangs_up():
+    stop = asyncio.Event()
+    stop.set()
+    ws = FakeWS([{"type": "ping", "ping_event": {"event_id": 1}}] * 50)
+    reason = await caller.bridge("wss://x", FakeAudio(), stop, max_seconds=10, connect=lambda *a, **k: ws)
+    assert reason == "звонящий положил трубку"
+
+
+FAKE_WA = """<html><body>
+<div id="pane-side">чаты</div>
+<div id="call"></div>
+<script>
+function ring() {
+  document.getElementById('call').innerHTML =
+    '<div role="button" aria-label="Decline">x</div><div role="button" aria-label="Accept" onclick="answer()">ok</div>';
+}
+function answer() {
+  window.accepted = true;
+  document.getElementById('call').innerHTML =
+    '<button aria-label="End call" onclick="window.ended=true;this.remove()">end</button>';
+}
+</script>
+<div role="button" aria-label="Reply">reply in a message menu</div>
+</body></html>"""
+
+
+@pytest.fixture
+async def page(tmp_path):
+    pw_mod = pytest.importorskip("playwright.async_api")
+    async with pw_mod.async_playwright() as pw:
+        try:
+            browser = await pw.chromium.launch()
+        except Exception:
+            try:
+                browser = await pw.chromium.launch(executable_path="/opt/pw-browsers/chromium")
+            except Exception as exc:
+                pytest.skip(f"нет браузера: {exc}")
+        p = await browser.new_page()
+        await p.set_content(FAKE_WA)
+        yield p
+        await browser.close()
+
+
+async def test_phone_takes_call_and_hangs_up(page, tmp_path, monkeypatch):
+    phone = caller.Phone(page)
+    c = caller.Caller(Path(tmp_path), key="k")
+    c.phone = phone
+    assert await phone.ready()
+    await c.tick()
+    assert c.state == "ready" and not await page.evaluate("!!window.accepted")  # нет звонка — ничего не жмёт
+
+    async def fake_agent(http, key, data_dir):
+        return "agent1"
+
+    async def fake_url(http, key, agent):
+        return "wss://fake"
+
+    async def fake_bridge(url, audio, stop, *, max_seconds):
+        assert await page.evaluate("!!window.accepted")
+        return "агент закончил разговор"
+
+    monkeypatch.setattr(caller, "ensure_agent", fake_agent)
+    monkeypatch.setattr(caller, "signed_url", fake_url)
+    monkeypatch.setattr(caller, "bridge", fake_bridge)
+    await page.evaluate("ring()")
+    await c.tick()
+    assert await page.evaluate("!!window.ended")  # после разговора сам положил трубку
+    assert c.calls[-1]["result"] == "агент закончил разговор"
+
+
+async def test_no_key_no_answer(page, tmp_path):
+    c = caller.Caller(Path(tmp_path), key="")
+    c.phone = caller.Phone(page)
+    await page.evaluate("ring()")
+    await c.tick()
+    assert not await page.evaluate("!!window.accepted") and "ключа" in c.detail
+
+
+def test_disabled_state_persists(tmp_path):
+    c = caller.Caller(Path(tmp_path))
+    c.set_enabled(False)
+    assert caller.Caller(Path(tmp_path)).enabled is False

@@ -22,6 +22,12 @@ RUN pip install -r requirements.txt \
          && python -m playwright install --with-deps --only-shell chromium \
          && apt-get install -y --no-install-recommends fonts-noto-color-emoji \
          && rm -rf /var/lib/apt/lists/*; fi
+# WITH_CALLS=false — без звонков (служба caller): полный Chromium с экраном (Xvfb) и звуком (PulseAudio)
+ARG WITH_CALLS=true
+RUN if [ "$WITH_CALLS" = "true" ] && [ "$WITH_BROWSER" = "true" ]; then apt-get update \
+         && python -m playwright install --with-deps chromium \
+         && apt-get install -y --no-install-recommends xvfb pulseaudio pulseaudio-utils \
+         && rm -rf /var/lib/apt/lists/*; fi
 # меньше «пустой» памяти у моделей голоса
 ENV MALLOC_ARENA_MAX=2
 

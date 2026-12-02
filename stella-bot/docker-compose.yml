@@ -81,6 +81,7 @@ services:
       args:
         WITH_VOICE: ${WITH_VOICE:-true}
         WITH_BROWSER: ${WITH_BROWSER:-true}
+        WITH_CALLS: ${WITH_CALLS:-true}
     restart: unless-stopped
     init: true  # собирает завершившиеся процессы рендера мультиков (иначе копятся «зомби»)
     depends_on:
@@ -93,6 +94,30 @@ services:
       STICKERS_DIR: /app/data/stickers
     ports:
       - "127.0.0.1:${BOT_HOST_PORT:-18000}:8000"
+    volumes:
+      - ./data:/app/data
+
+  # Звонки: WhatsApp Web в браузере сам берёт трубку, говорит голосовой агент ElevenLabs.
+  # Запуск: docker compose --profile calls up -d   (вход — QR-код в панели, раздел «Звонки»)
+  caller:
+    image: stella-whatsapp-bot:latest  # тот же образ, что у бота (собирается вместе с ним)
+    pull_policy: never
+    profiles: ["calls"]
+    restart: unless-stopped
+    init: true
+    depends_on:
+      - bot
+    env_file: .env
+    environment:
+      DATA_DIR: /app/data
+    command: ["python", "-m", "bot.caller"]
+    shm_size: "1gb"  # браузеру с видеозвонками мало стандартных 64 МБ
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
     volumes:
       - ./data:/app/data
 

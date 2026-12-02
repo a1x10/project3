@@ -143,6 +143,8 @@ class Settings:
     elevenlabs_voice_mark: str = field(default_factory=lambda: _str("ELEVENLABS_VOICE_MARK", "g1G73EpCIdK4HUyDiLYF"))
     elevenlabs_tts_model: str = field(default_factory=lambda: _str("ELEVENLABS_TTS_MODEL", "eleven_multilingual_v2"))
     video_sound_enabled: bool = field(default_factory=lambda: _bool("VIDEO_SOUND_ENABLED", True))
+    # звонки: служба caller (docker compose --profile calls) — WhatsApp Web + голосовой агент ElevenLabs
+    caller_url: str = field(default_factory=lambda: _str("CALLER_URL", "http://caller:8090"))
     video_watch_enabled: bool = field(default_factory=lambda: _bool("VIDEO_WATCH_ENABLED", True))
     video_watch_model: str = field(default_factory=lambda: _str("VIDEO_WATCH_MODEL", "bytedance-seed/seed-2-1-turbo"))
     video_watch_max_mb: int = field(default_factory=lambda: _int("VIDEO_WATCH_MAX_MB", 64))

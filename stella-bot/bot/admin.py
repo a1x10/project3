@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Callable
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -819,6 +820,37 @@ def build_router(get_brain: Callable[[Request], "Brain"]) -> APIRouter:
         if not await STYLE.remove(item_id):
             raise HTTPException(404, detail="нет такого примера")
         return {"ok": True}
+
+    # ---------- звонки: служба caller (WhatsApp Web + голосовой агент ElevenLabs) ----------
+    async def _caller(request: Request, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        brain = get_brain(request)
+        headers = {"X-Caller-Token": brain.s.webhook_secret} if brain.s.webhook_secret else {}
+        try:
+            async with httpx.AsyncClient(timeout=20) as http:
+                resp = await http.request(method, f"{brain.s.caller_url.rstrip('/')}{path}", json=body,
+                                          headers=headers)
+        except httpx.HTTPError:
+            return {"state": "not_running"}
+        if resp.status_code != 200:
+            raise HTTPException(502, detail=f"служба звонков ответила {resp.status_code}")
+        return resp.json()
+
+    @router.get("/calls")
+    async def calls_get(request: Request, _: str = Depends(require_session)) -> dict[str, Any]:
+        return await _caller(request, "GET", "/status")
+
+    @router.post("/calls/enable")
+    async def calls_enable(request: Request, body: dict[str, Any], _: str = Depends(require_session)) -> dict[str, Any]:
+        log.warning("панель: звонки %s", "включены" if body.get("on") else "выключены")
+        return await _caller(request, "POST", "/enable", {"on": bool(body.get("on"))})
+
+    @router.get("/calls/screenshot")
+    async def calls_screenshot(request: Request, _: str = Depends(require_session)) -> dict[str, Any]:
+        return await _caller(request, "GET", "/screenshot")
+
+    @router.post("/calls/reload")
+    async def calls_reload(request: Request, _: str = Depends(require_session)) -> dict[str, Any]:
+        return await _caller(request, "POST", "/reload")
 
     # ---------- «Мой стиль»: QR → его сообщения → портрет манеры ----------
     @router.get("/mystyle")
