@@ -252,8 +252,12 @@ def format_transcript(
     starred_ids: set[str],
     quoted_lookup: dict[str, dict[str, Any]],
 ) -> list[str]:
+    from .personas import is_service_line
+
     lines = []
     for r in rows:
+        if r["role"] == "assistant" and is_service_line(r.get("text") or ""):
+            continue  # голосование «Марк или Стелла» — служебное, модели его не показываем
         if r["role"] == "assistant":
             who = bot_name
         else:

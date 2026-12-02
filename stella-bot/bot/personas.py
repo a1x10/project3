@@ -53,6 +53,14 @@ def vote_text(seconds: int = VOTE_SECONDS) -> str:
             "пишите в чат 1 или 2")
 
 
+_SERVICE_RE = re.compile(r"^(⏱ голосование|голосов: \d+|никто не проголосовал)", re.IGNORECASE)
+
+
+def is_service_line(text: str) -> bool:
+    """Сообщения голосования — служебные: в историю для модели не попадают (иначе она их обсуждает)."""
+    return bool(_SERVICE_RE.match((text or "").strip()))
+
+
 def winner(votes: dict[str, str], current: str) -> str:
     mark = sum(1 for v in votes.values() if v == MARK)
     stella = sum(1 for v in votes.values() if v == STELLA)

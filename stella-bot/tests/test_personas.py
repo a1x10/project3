@@ -101,3 +101,20 @@ async def test_mark_nags_quiet_member(brain):
     nag = [m for m in brain.evo.sent[before:] if m["type"] == "text"]
     assert nag and "77011111111" in (nag[0].get("mentioned") or [])
     assert await personas.nag_tick(brain) == []  # раз в день на чат
+
+
+def test_vote_lines_hidden_from_model():
+    from datetime import datetime
+
+    from bot.persona import format_transcript
+
+    now = datetime(2026, 12, 1, 12, 0)
+    rows = [{"role": "assistant", "text": personas.vote_text(), "created_at": now},
+            {"role": "assistant", "text": "голосов: 2. Mark 0.1 побеждает", "created_at": now},
+            {"role": "assistant", "text": "никто не проголосовал — остаётся Stella 3.0", "created_at": now},
+            {"role": "assistant", "text": "привет, это снова я", "created_at": now},
+            {"role": "user", "text": "1", "created_at": now, "sender_name": "Вася"}]
+    lines = format_transcript(rows, {}, "Стелла", "UTC", set(), {})
+    joined = "\n".join(lines)
+    assert "голосование" not in joined and "побеждает" not in joined and "проголосовал" not in joined
+    assert "привет, это снова я" in joined
