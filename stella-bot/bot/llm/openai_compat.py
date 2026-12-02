@@ -170,7 +170,7 @@ class OpenAICompatLLM:
             # ответ в чат — коротко (длинное — файлом через инструменты); штраф за повторы лёгкий: сильный у
             # DeepSeek сбивает выбор слов (несёт ересь), а повторы и так режет фильтр в brain
             body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": 1200,
-                                    "frequency_penalty": 0.15}
+                                    "frequency_penalty": 0.15, "temperature": 0.7}
             if tool_defs:
                 body["tools"] = tool_defs
             if "gpt-oss" in model:  # обдумывание тоже съедает лимит токенов в минуту — коротко

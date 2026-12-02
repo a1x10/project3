@@ -93,6 +93,16 @@ class Commands:
                 await self.db.update_chat(chat_id, paused_until=None)
                 return CasinoResult(["я снова здесь" if was_paused else "я здесь"])
 
+        # --- забыть переписку чата (анкеты и факты остаются): админ группы или владелец ---
+        if re.fullmatch(r"(забудь|очисти|сотри|сбрось)\s+(переписку|чат|историю|историю чата|память чата)", t):
+            if chat["is_group"] and not await self._is_admin(chat, sender, admin):
+                return CasinoResult(["это может только админ группы"])
+            if not chat["is_group"] and not named:
+                return None
+            n = await self.db.clear_messages(chat_id)
+            log.warning("чат %s: переписка стёрта по команде (%d сообщений)", chat_id, n)
+            return CasinoResult(["всё, переписку забыла, начинаем с чистого листа"])
+
         # --- панель: снять блокировку подбора паролей (только владелец/админы из .env, только в личке) ---
         if re.fullmatch(r"разблокируй панель", t) and self.panel_unlock is not None:
             if not admin or chat["is_group"]:

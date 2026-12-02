@@ -118,3 +118,18 @@ def test_vote_lines_hidden_from_model():
     joined = "\n".join(lines)
     assert "голосование" not in joined and "побеждает" not in joined and "проголосовал" not in joined
     assert "привет, это снова я" in joined
+
+
+async def test_forget_chat_history_command(brain):
+    from .conftest import OWNER
+
+    owner = f"{OWNER}@s.whatsapp.net"
+    brain.llm.queue = ["ок"]
+    await brain.handle_payload(upsert("стелла привет", chat=owner, sender=owner))
+    await settle(brain)
+    chat = await brain.db.get_chat_by_jid(brain.s.evolution_instance, owner)
+    assert await brain.db.recent_messages(chat["id"], 50)
+    await brain.handle_payload(upsert("стелла забудь переписку", chat=owner, sender=owner))
+    await settle(brain)
+    left = await brain.db.recent_messages(chat["id"], 50)
+    assert [m["text"] for m in left] == ["всё, переписку забыла, начинаем с чистого листа"]
