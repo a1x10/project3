@@ -34,6 +34,10 @@ API = "https://api.elevenlabs.io/v1"
 PORT = 8090
 ACCEPT = r"^(accept|answer|accept call|answer call|принять|ответить|принять звонок|ответить на звонок)$"
 END = r"^(end call|hang up|leave call|завершить|завершить звонок|положить трубку|сбросить)$"
+# признак идущего звонка: кнопка «завершить» или микрофон
+IN_CALL = (r"^(end call|hang up|leave call|завершить|завершить звонок|положить трубку|сбросить|mute|unmute|"
+           r"mute microphone|unmute microphone|turn off microphone|turn on microphone|выключить микрофон|"
+           r"включить микрофон)$")
 DECLINE = r"^(decline|decline call|reject|отклонить|отклонить звонок)$"
 USE_HERE = r"^(use here|использовать здесь)$"
 CHUNK = 3200  # 100 мс PCM 16 кГц 16 бит моно
@@ -205,17 +209,40 @@ async def bridge(url: str, audio: Any, stop: asyncio.Event, *, max_seconds: floa
 
 # ---------- страница WhatsApp Web ----------
 class Phone:
-    def __init__(self, page: Any):
+    """WhatsApp Web: главное окно и окна звонков (звонок может открыться отдельным окном браузера)."""
+
+    def __init__(self, page: Any, context: Any = None):
         self.page = page
+        self.context = context
+
+    def pages(self) -> list[Any]:
+        pages = [p for p in (self.context.pages if self.context is not None else []) if not p.is_closed()]
+        return pages or [self.page]
+
+    async def _find(self, pattern: str) -> tuple[Any, dict[str, Any]] | None:
+        for page in reversed(self.pages()):  # окно звонка — обычно последнее
+            try:
+                found = await page.evaluate(FIND_BUTTON_JS, pattern)
+            except Exception:  # окно закрылось на ходу
+                continue
+            if found:
+                return page, found
+        return None
 
     async def find(self, pattern: str) -> dict[str, Any] | None:
-        return await self.page.evaluate(FIND_BUTTON_JS, pattern)
+        hit = await self._find(pattern)
+        return hit[1] if hit else None
 
     async def click(self, pattern: str) -> str | None:
-        found = await self.find(pattern)
-        if not found:
+        hit = await self._find(pattern)
+        if not hit:
             return None
-        await self.page.mouse.click(found["x"], found["y"])
+        page, found = hit
+        try:
+            await page.bring_to_front()
+        except Exception:
+            pass
+        await page.mouse.click(found["x"], found["y"])
         return str(found.get("label") or "")
 
     async def ready(self) -> bool:
@@ -226,7 +253,7 @@ class Phone:
         return await self.find(ACCEPT) is not None and await self.find(DECLINE) is not None
 
     async def in_call(self) -> bool:
-        return await self.find(END) is not None
+        return await self.find(IN_CALL) is not None
 
     async def qr_png(self) -> bytes | None:
         loc = self.page.locator(QR_SELECTOR).first
@@ -238,7 +265,20 @@ class Phone:
             return None
 
     async def screenshot(self) -> bytes:
-        return await self.page.screenshot(timeout=5000)
+        """Последнее окно (во время звонка — окно звонка)."""
+        return await self.pages()[-1].screenshot(timeout=5000)
+
+    async def buttons(self) -> list[str]:
+        """Подписи всех кнопок во всех окнах — для логов, если звонок не распознался."""
+        out: list[str] = []
+        for page in self.pages():
+            try:
+                out += await page.evaluate("""() => [...document.querySelectorAll('button,[role="button"]')]
+                  .map(e => (e.getAttribute('aria-label') || e.getAttribute('title') || e.innerText || '').trim())
+                  .filter(t => t && t.length < 40).slice(0, 60)""")
+            except Exception:
+                continue
+        return out
 
 
 # ---------- служба ----------
@@ -310,15 +350,18 @@ class Caller:
                 break
             await asyncio.sleep(0.5)
         else:
-            record["result"] = "не соединилось"
+            record["result"] = "трубку взяла, но звонок не распознался"
+            log.warning("звонки: после «Принять» не вижу звонка; кнопки на экране: %s", await phone.buttons())
             return
         self.state, self.detail = "in_call", "говорю"
         stop = asyncio.Event()
 
         async def watch() -> None:
+            misses = 0
             while not stop.is_set():
                 await asyncio.sleep(1)
-                if not await phone.in_call():
+                misses = 0 if await phone.in_call() else misses + 1
+                if misses >= 3:  # 3 секунды подряд нет звонка — значит, положили трубку
                     stop.set()
 
         watcher = asyncio.ensure_future(watch())
@@ -328,7 +371,7 @@ class Caller:
                 url = await signed_url(http, self.key, agent)
             record["result"] = await bridge(url, self.audio, stop, max_seconds=self.max_minutes * 60)
         except Exception as exc:
-            log.warning("звонки: разговор не получился: %s", exc)
+            log.warning("звонки: агент ElevenLabs не подключился — кладу трубку: %s", exc)
             record["result"] = f"ошибка: {str(exc)[:150]}"
             self.detail = record["result"]
         finally:
@@ -427,7 +470,7 @@ async def main() -> None:
             permissions=["microphone", "notifications"])
         page = ctx.pages[0] if ctx.pages else await ctx.new_page()
         await page.goto("https://web.whatsapp.com/", wait_until="domcontentloaded", timeout=120000)
-        caller.phone = Phone(page)
+        caller.phone = Phone(page, ctx)
         log.warning("звонки: WhatsApp Web открыт, жду вход по QR или звонков")
         while not serve.done():
             try:

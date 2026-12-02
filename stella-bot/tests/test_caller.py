@@ -125,8 +125,10 @@ async def page(tmp_path):
                 browser = await pw.chromium.launch(executable_path="/opt/pw-browsers/chromium")
             except Exception as exc:
                 pytest.skip(f"нет браузера: {exc}")
-        p = await browser.new_page()
+        ctx = await browser.new_context()
+        p = await ctx.new_page()
         await p.set_content(FAKE_WA)
+        p.ctx = ctx
         yield p
         await browser.close()
 
@@ -170,3 +172,37 @@ def test_disabled_state_persists(tmp_path):
     c = caller.Caller(Path(tmp_path))
     c.set_enabled(False)
     assert caller.Caller(Path(tmp_path)).enabled is False
+
+
+POPUP_WA = FAKE_WA.replace("function answer() {", """function answer() {
+  window.accepted = true;
+  document.getElementById('call').innerHTML = '';
+  const w = window.open('', 'call');
+  w.document.body.innerHTML = '<button aria-label="Mute">m</button>'
+    + '<button aria-label="End call" onclick="window.opener.ended=true;window.close()">end</button>';
+  return;""")
+
+
+async def test_call_in_separate_window(page, tmp_path, monkeypatch):
+    await page.set_content(POPUP_WA)
+    phone = caller.Phone(page, page.ctx)
+    c = caller.Caller(Path(tmp_path), key="k")
+    c.phone = phone
+
+    async def fake_agent(http, key, data_dir):
+        return "agent1"
+
+    async def fake_url(http, key, agent):
+        return "wss://fake"
+
+    async def fake_bridge(url, audio, stop, *, max_seconds):
+        assert len(phone.pages()) == 2 and await phone.in_call()
+        return "агент закончил разговор"
+
+    monkeypatch.setattr(caller, "ensure_agent", fake_agent)
+    monkeypatch.setattr(caller, "signed_url", fake_url)
+    monkeypatch.setattr(caller, "bridge", fake_bridge)
+    await page.evaluate("ring()")
+    await c.tick()
+    assert await page.evaluate("!!window.ended")  # трубку положил в окне звонка
+    assert c.calls[-1]["result"] == "агент закончил разговор"
