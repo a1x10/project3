@@ -78,3 +78,18 @@ async def test_brain_uses_eleven_voice_per_persona(brain):
     await brain.personas.set(chat["id"], MARK)
     ctx_voice = elevenlabs.voice_for(brain.s, brain.personas.cache[chat["id"]])
     assert ctx_voice == brain.s.elevenlabs_voice_mark
+
+
+@needs_ffmpeg
+async def test_missing_voice_falls_back():
+    paths = []
+
+    def handler(req):
+        paths.append(req.url.path)
+        if "VOICE_X" in req.url.path:
+            return httpx.Response(400, json={"detail": {"status": "voice_not_found"}})
+        return httpx.Response(200, content=b"\x00\x00" * 2400)
+
+    sp = elevenlabs.ElevenSpeaker(S(), "VOICE_X", transport=httpx.MockTransport(handler))
+    f = await sp.speak("привет")
+    assert f.data.startswith(b"OggS") and paths[-1].endswith(elevenlabs.FALLBACK_STELLA)

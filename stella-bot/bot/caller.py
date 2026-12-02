@@ -40,6 +40,7 @@ IN_CALL = (r"^(end call|hang up|leave call|завершить|завершить
            r"включить микрофон)$")
 DECLINE = r"^(decline|decline call|reject|отклонить|отклонить звонок)$"
 USE_HERE = r"^(use here|использовать здесь)$"
+FALLBACK_VOICE = "EXAVITQu4vr4xnSDxMaL"  # Sarah — стандартный голос, есть в любом аккаунте ElevenLabs
 CHUNK = 3200  # 100 мс PCM 16 кГц 16 бит моно
 
 FIND_BUTTON_JS = """(pattern) => {
@@ -95,6 +96,11 @@ async def ensure_agent(http: httpx.AsyncClient, key: str, data_dir: Path) -> str
         },
     }
     resp = await http.post(f"{API}/convai/agents/create", json=body, headers={"xi-api-key": key})
+    if resp.status_code == 400 and "voice_not_found" in resp.text:  # голос не добавлен в аккаунт — стандартный
+        log.warning("звонки: голоса %s нет в аккаунте ElevenLabs — беру стандартный голос",
+                    body["conversation_config"]["tts"]["voice_id"])
+        body["conversation_config"]["tts"]["voice_id"] = FALLBACK_VOICE
+        resp = await http.post(f"{API}/convai/agents/create", json=body, headers={"xi-api-key": key})
     if resp.status_code not in (200, 201):
         raise RuntimeError(f"ElevenLabs не создал агента ({resp.status_code}): {resp.text[:200]}")
     agent = str(resp.json().get("agent_id") or "")

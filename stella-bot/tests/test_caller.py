@@ -245,3 +245,20 @@ async def test_bridge_hangs_up_on_silence():
     reason = await caller.bridge("wss://x", Quiet(), asyncio.Event(), max_seconds=30,
                                  connect=lambda *a, **k: ws, silence_seconds=0.3)
     assert reason.startswith("тишина")
+
+
+async def test_agent_created_with_fallback_voice(tmp_path):
+    import httpx
+
+    bodies = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        bodies.append(body)
+        if body["conversation_config"]["tts"]["voice_id"] != caller.FALLBACK_VOICE:
+            return httpx.Response(400, json={"detail": {"code": "voice_not_found"}})
+        return httpx.Response(200, json={"agent_id": "ag1"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        assert await caller.ensure_agent(http, "k", Path(tmp_path)) == "ag1"
+    assert len(bodies) == 2 and json.loads((Path(tmp_path) / "agent.json").read_text())["agent_id"] == "ag1"

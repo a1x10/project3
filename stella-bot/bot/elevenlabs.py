@@ -21,6 +21,9 @@ log = logging.getLogger("stella.elevenlabs")
 API = "https://api.elevenlabs.io/v1"
 VOICE_STELLA = "YgmmbkawNYQtcjvCe8OM"  # Marusya G — тёплый, живой, как подруга
 VOICE_MARK = "g1G73EpCIdK4HUyDiLYF"  # Egor — молодой, энергичный
+# стандартные голоса — есть в любом аккаунте (если выбранный не добавлен в «Мои голоса»)
+FALLBACK_STELLA = "EXAVITQu4vr4xnSDxMaL"  # Sarah
+FALLBACK_MARK = "TX3LPaxmHKxFdv7VOQHJ"  # Liam
 TTS_MODEL = "eleven_multilingual_v2"
 MAX_SPEAK_CHARS = 1000
 SFX_MAX_SECONDS = 22
@@ -49,6 +52,8 @@ async def _post(s: Any, path: str, body: dict[str, Any], *, params: dict[str, st
         raise ElevenError(f"нет связи с ElevenLabs ({type(exc).__name__})") from None
     if resp.status_code != 200 or not resp.content:
         log.warning("ElevenLabs %s %s: %s", path, resp.status_code, resp.text[:300])
+        if "voice_not_found" in resp.text:
+            raise ElevenError("voice_not_found")
         hint = {401: "ключ не принят", 402: "кончились кредиты", 429: "лимит, попробуй позже"}.get(resp.status_code, "")
         raise ElevenError(f"ElevenLabs {resp.status_code}{': ' + hint if hint else ''}")
     return resp.content
@@ -76,8 +81,16 @@ class ElevenSpeaker:
             raise VoiceError(f"слишком длинно для голосового (до {MAX_SPEAK_CHARS} знаков) — скажи короче")
         model = str(getattr(self.s, "elevenlabs_tts_model", "") or TTS_MODEL)
         try:
-            pcm = await _post(self.s, f"/text-to-speech/{self.voice}", {"text": text, "model_id": model},
-                              params={"output_format": "pcm_24000"}, transport=self.transport)
+            try:
+                pcm = await _post(self.s, f"/text-to-speech/{self.voice}", {"text": text, "model_id": model},
+                                  params={"output_format": "pcm_24000"}, transport=self.transport)
+            except ElevenError as exc:
+                if str(exc) != "voice_not_found" or self.voice in (FALLBACK_STELLA, FALLBACK_MARK):
+                    raise
+                log.warning("голоса %s нет в аккаунте ElevenLabs — беру стандартный", self.voice)
+                self.voice = FALLBACK_MARK if self.voice == voice_for(self.s, "mark") else FALLBACK_STELLA
+                pcm = await _post(self.s, f"/text-to-speech/{self.voice}", {"text": text, "model_id": model},
+                                  params={"output_format": "pcm_24000"}, transport=self.transport)
         except ElevenError as exc:
             raise VoiceError(str(exc)) from exc
         ogg = await asyncio.to_thread(encode_voice_note, pcm, 24000)
