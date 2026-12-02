@@ -169,6 +169,18 @@ def build_media_tools(db: DB, settings: Settings, ctx: "ToolContext") -> list[To
         log.info("нарисовала картинку (%s, %d КБ)", settings.image_gen_model, len(data) // 1024)
         return await budget.queue(file, str(args.get("caption") or "")[:500])
 
+    async def with_sound(video: bytes, prompt: str, seconds: float) -> bytes:
+        """Видео нейросетью без звука — ElevenLabs дорисовывает звук сцены (если есть ключ). Не вышло — без звука."""
+        from . import elevenlabs
+
+        if not getattr(settings, "video_sound_enabled", True) or not elevenlabs.available(settings):
+            return video
+        try:
+            return await elevenlabs.add_sound(settings, video, prompt, seconds)
+        except Exception as exc:
+            log.warning("звук к видео не получился: %s", exc)
+            return video
+
     async def long_video(prompt: str, args: dict[str, Any]) -> str:
         """Минутное видео (в конце сообщения «/009»): куски по очереди, склейка — минут 10–20."""
         from . import video_gen
@@ -217,6 +229,7 @@ def build_media_tools(db: DB, settings: Settings, ctx: "ToolContext") -> list[To
                 return
             if ctx.on_cost is not None:
                 await ctx.on_cost(cost)
+            data = await with_sound(data, prompt, made * seconds)
             await asyncio.wait({asyncio.ensure_future(released.wait())}, timeout=60)
             log.info("минутное видео готово (%d из %d кусков, %d КБ, $%.3f)", made, count, len(data) // 1024, cost)
             await actions.send_file(media.MediaFile("video", data, media.MIME["mp4"], "video.mp4"), caption,
@@ -287,6 +300,7 @@ def build_media_tools(db: DB, settings: Settings, ctx: "ToolContext") -> list[To
                 return
             if ctx.on_cost is not None:
                 await ctx.on_cost(cost if cost is not None else video_gen.estimate_cost(seconds, resolution, model))
+            data = await with_sound(data, prompt, seconds)
             await asyncio.wait({asyncio.ensure_future(released.wait())}, timeout=60)
             log.info("видео нейросетью готово (%s, %d с, %d КБ)", resolution, seconds, len(data) // 1024)
             await actions.send_file(media.MediaFile("video", data, media.MIME["mp4"], "video.mp4"), caption,

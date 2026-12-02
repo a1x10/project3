@@ -1160,6 +1160,7 @@ class Brain:
             prompt += "\n\n" + documents
             # в ответе чужой текст: опасные действия по нему не делаем (сами файлы песочнице отдать можно)
             tool_ctx.untrusted = "files"
+        await self.personas.current(chat["id"])  # характер чата — в кеш (голос и инструменты зависят от него)
         tools = build_tools(self.db, self.casino, self.s, tool_ctx)
         tools += self._extra_tools(chat, tool_ctx, shared=shared)
         if getattr(self.s, "personas_enabled", True):
@@ -1274,7 +1275,14 @@ class Brain:
         from .sandbox import build_sandbox_tools
 
         extra = []
-        if self.s.voice_enabled:
+        from . import elevenlabs
+
+        if elevenlabs.available(self.s):  # голос ElevenLabs — свой у Стеллы и у Марка
+            from .voice import build_voice_tools
+
+            voice = elevenlabs.voice_for(self.s, self.personas.cache.get(chat["id"]) or "stella")
+            extra += build_voice_tools(self.db, self.s, ctx, speaker=elevenlabs.ElevenSpeaker(self.s, voice))
+        elif self.s.voice_enabled:
             from .voice import build_voice_tools
 
             extra += build_voice_tools(self.db, self.s, ctx, speaker=self.speaker)
