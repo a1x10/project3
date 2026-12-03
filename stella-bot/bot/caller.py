@@ -164,12 +164,12 @@ class Audio:
     async def record(self, rate: int) -> asyncio.subprocess.Process:
         return await asyncio.create_subprocess_exec(
             "parec", "--device=call_out.monitor", "--format=s16le", f"--rate={rate}", "--channels=1",
-            "--latency-msec=40", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            "--latency-msec=120", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
 
     async def play(self, rate: int) -> asyncio.subprocess.Process:
         return await asyncio.create_subprocess_exec(
             "pacat", "--playback", "--device=agent_out", "--format=s16le", f"--rate={rate}", "--channels=1",
-            "--latency-msec=40", stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            "--latency-msec=150", stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
 
 
 def _kill(proc: Any) -> None:
