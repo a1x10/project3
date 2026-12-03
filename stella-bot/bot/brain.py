@@ -1220,6 +1220,9 @@ class Brain:
             from .personas import build_persona_tools
 
             tools += build_persona_tools(self, chat, tool_ctx, await self.personas.current(chat["id"]))
+        from .circles import build_circle_tools
+
+        tools += build_circle_tools(self, chat, tool_ctx, await self.personas.current(chat["id"]))
         from .media_tools import LONG_VIDEO_TAG, wants_drawing, wants_long_video, wants_video
 
         draw_tool = next((t for t in tools if t.name == "draw_image"), None)

@@ -156,6 +156,10 @@ class Outbox:
         if file.kind == "sticker":
             wa_id = await self.evo.send_sticker(chat["jid"], b64, delay_ms=self._delay(self.rng.randint(800, 1600)))
             label = "(свой стикер)"
+        elif file.kind == "circle":  # кружок — именно кружком
+            wa_id = await self.evo.send_ptv(chat["jid"], b64, delay_ms=self._delay(self.rng.randint(1500, 3000)))
+            label = f"[кружок] {caption}".strip()
+            caption = ""
         elif file.kind == "audio":  # голосовое — именно как голосовое, а не как аудиофайл
             wa_id = await self.evo.send_voice(chat["jid"], b64, delay_ms=self._delay(self.rng.randint(1500, 3000)))
             label = caption  # пометку «[голосовое]» добавит формат истории (kind=audio)
@@ -175,7 +179,7 @@ class Outbox:
         # history — как записать в историю (например, «видео по ссылке»), чтобы чужой текст не стал её словами
         await self.db.add_message(chat["id"], "assistant", history or f"{label} {caption}".strip(), wa_message_id=wa_id,
                                   sender_name=self.s.bot_name,
-                                  kind={"sticker": "sticker", "audio": "audio"}.get(file.kind, file.kind),
+                                  kind={"sticker": "sticker", "audio": "audio", "circle": "video"}.get(file.kind, file.kind),
                                   quoted_wa_id=quoted.msg_id if quoted is not None else None)
         return wa_id
 

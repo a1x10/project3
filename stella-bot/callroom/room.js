@@ -291,8 +291,8 @@ class Stella {
       this.happy += ((pose.happy || (this.speaking > 0.05 ? 0.25 : 0.08)) - this.happy) * speed;
       em.setValue("blink", blink);
       em.setValue("happy", this.happy);
-      em.setValue("aa", Math.min(1, this.speaking * 1.6));
-      em.setValue("oh", Math.min(0.5, this.speaking * 0.5 * (0.5 + 0.5 * Math.sin(time * 9))));
+      em.setValue("aa", Math.min(0.6, this.speaking * 0.9));
+      em.setValue("oh", Math.min(0.3, this.speaking * 0.35 * (0.5 + 0.5 * Math.sin(time * 9))));
       if (pose.surprised !== undefined) em.setValue("surprised", pose.surprised);
     }
     this.vrm.update(dt);
@@ -350,6 +350,16 @@ function walkTo(s, points, then = {}) {
 const sitBase = (s, extra) => ({ sitting: true, ...extra });
 
 const ACTIONS = {
+  sit_talk: (s) => sitBase(s, {
+    dur: 600,
+    update: (dt, k, time) => ({
+      sit: true, pos: CHAIR_POS(), yaw: 0, look: "camera", happy: 0.45,
+      arms: {
+        ...LAP_ARMS,
+        rightUpperArm: [Math.sin(time * 1.3) * 8, -25, 62], rightLowerArm: [0, -80 + Math.sin(time * 2.1) * 15, 0],
+      },
+    }),
+  }),
   sit_type: (s) => sitBase(s, {
     dur: rand(6, 11),
     update: (dt, k, time) => ({
@@ -458,17 +468,25 @@ const SCENES = {
 
 // ---------- комната целиком ----------
 class Room {
-  constructor() {
+  // opts: {width, height, manual — кадры по команде step() (запись кружка), circle — камера крупно, она говорит}
+  constructor(opts = {}) {
+    this.opts = opts;
+    const w = opts.width || W, h = opts.height || H;
     this.canvas = document.createElement("canvas");
-    this.canvas.width = W; this.canvas.height = H;
+    this.canvas.width = w; this.canvas.height = h;
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, preserveDrawingBuffer: true });
-    this.renderer.setSize(W, H, false);
+    this.renderer.setSize(w, h, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color("#a8c4a0");
-    this.camera = new THREE.PerspectiveCamera(48, W / H, 0.05, 30);
-    this.camera.position.copy(CAMERA_POS);
-    this.camera.lookAt(0, 1.02, CHAIR_Z);
+    this.camera = new THREE.PerspectiveCamera(opts.circle ? 42 : 48, w / h, 0.05, 30);
+    if (opts.circle) {  // кружок: крупно, лицо и плечи над столом
+      this.camera.position.set(0.05, 1.28, -0.75);
+      this.camera.lookAt(0, 1.08, CHAIR_Z);
+    } else {
+      this.camera.position.copy(CAMERA_POS);
+      this.camera.lookAt(0, 1.02, CHAIR_Z);
+    }
     buildRoom(this.scene);
     this.penguin = buildPenguin();
     this.penguinHome = new THREE.Vector3(-0.55, 0, -1.75);
@@ -481,8 +499,9 @@ class Room {
     this.level = 0;
     this.clock = new THREE.Clock();
     this.time = 0;
+    this.fixedLevel = null;
     this.ready = this.load();
-    this.timer = setInterval(() => this.frame(), 1000 / FPS);
+    if (!opts.manual) this.timer = setInterval(() => this.frame(), 1000 / FPS);
   }
 
   async load() {
@@ -496,7 +515,10 @@ class Room {
       vrm.scene.traverse((o) => { o.frustumCulled = false; });
       this.scene.add(vrm.scene);
       this.stella = new Stella(this.scene, vrm, this.props);
-      this.stella.play(...SCENES.greet);
+      if (this.opts.circle) {
+        this.stella.start("sit_talk");
+        for (let i = 0; i < 30; i++) this.stella.update(0.1, i * 0.1); // сразу в позе, без «вставания»
+      } else this.stella.play(...SCENES.greet);
     } catch (e) {
       console.warn("stella room: модель не загрузилась", e);
     }
@@ -527,10 +549,17 @@ class Room {
     if (this.stella && SCENES[name]) this.stella.play(...SCENES[name]);
   }
 
-  frame() {
-    const dt = Math.min(0.1, this.clock.getDelta());
+  // запись кружка: один кадр с заданной громкостью голоса (0..1)
+  step(dt, level) {
+    this.fixedLevel = level;
+    this.frame(dt);
+    return this.canvas.toDataURL("image/jpeg", 0.85);
+  }
+
+  frame(fixedDt) {
+    const dt = fixedDt || Math.min(0.1, this.clock.getDelta());
     this.time += dt;
-    const lvl = Math.min(1, this.voiceLevel() * 8);
+    const lvl = this.fixedLevel !== null ? this.fixedLevel : Math.min(1, this.voiceLevel() * 8);
     this.level += (lvl - this.level) * (lvl > this.level ? 0.6 : 0.25);
     const s = this.stella;
     if (s) {
@@ -609,6 +638,7 @@ function install() {
     return list;
   };
   window.__stella = {
+    make: (opts) => new Room(opts),
     act: (name) => { if (room) room.act(name); return !!room; },
     room: () => room,
     start: () => ensure(),

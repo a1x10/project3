@@ -150,6 +150,9 @@ class Settings:
     calls_enabled: bool = field(default_factory=lambda: _bool(
         "CALLS_ENABLED", "calls" in os.getenv("COMPOSE_PROFILES", "").replace(" ", "").split(",")))
     caller_url: str = field(default_factory=lambda: _str("CALLER_URL", "http://caller:8090"))
+    # кружки (видеосообщения) Стеллы из её 3D-комнаты: нужен ключ ElevenLabs и модель data/caller/stella.vrm
+    circles_enabled: bool = field(default_factory=lambda: _bool("CIRCLES_ENABLED", True))
+    circles_per_day: int = field(default_factory=lambda: _int("CIRCLES_PER_DAY", 10))  # на чат; 0 — без лимита
     video_watch_enabled: bool = field(default_factory=lambda: _bool("VIDEO_WATCH_ENABLED", True))
     video_watch_model: str = field(default_factory=lambda: _str("VIDEO_WATCH_MODEL", "bytedance-seed/seed-2-1-turbo"))
     video_watch_max_mb: int = field(default_factory=lambda: _int("VIDEO_WATCH_MAX_MB", 64))

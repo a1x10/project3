@@ -367,6 +367,17 @@ class Telegram:
         result = await self.call(method, data=data, files=files, timeout=180)
         return msg_id(chat_id, result["message_id"])
 
+    async def send_ptv(self, number: str, video_b64: str, *, delay_ms: int = 0) -> str | None:
+        """Кружок: sendVideoNote (квадратное видео до минуты)."""
+        chat_id = _chat_id(number)
+        if delay_ms:
+            await self._typing(chat_id, "record_video_note", delay_ms)
+        data = self._base(number)
+        data["length"] = 480
+        files = {"video_note": ("circle.mp4", base64.b64decode(video_b64), "video/mp4")}
+        result = await self.call("sendVideoNote", data=data, files=files, timeout=180)
+        return msg_id(chat_id, result["message_id"])
+
     async def send_sticker(self, number: str, sticker_b64: str, *, delay_ms: int = 0) -> str | None:
         chat_id = _chat_id(number)
         if delay_ms:
@@ -524,6 +535,9 @@ class Messenger:
 
     async def send_voice(self, number: str, *args: Any, **kw: Any) -> str | None:
         return await self._pick(number).send_voice(number, *args, **kw)
+
+    async def send_ptv(self, number: str, *args: Any, **kw: Any) -> str | None:
+        return await self._pick(number).send_ptv(number, *args, **kw)
 
     async def send_poll(self, number: str, *args: Any, **kw: Any) -> str | None:
         return await self._pick(number).send_poll(number, *args, **kw)

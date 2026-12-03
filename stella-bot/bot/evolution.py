@@ -202,6 +202,20 @@ class Evolution:
         )
         return ((data or {}).get("key") or {}).get("id")
 
+    async def send_ptv(self, number: str, video_b64: str, *, delay_ms: int = 0) -> str | None:
+        """Кружок (видеосообщение). Старый Evolution без sendPtv — обычным видео."""
+        body: dict[str, Any] = {"number": number, "video": video_b64}
+        if delay_ms:
+            body["delay"] = int(delay_ms)
+        try:
+            data = await self._call("POST", f"/message/sendPtv/{self.instance}", json=body,
+                                    timeout=delay_ms / 1000 + 120)
+        except EvolutionError as exc:
+            if exc.status not in (400, 404):
+                raise
+            return await self.send_media(number, "video", video_b64, "video/mp4", "circle.mp4", delay_ms=delay_ms)
+        return ((data or {}).get("key") or {}).get("id")
+
     async def send_media(self, number: str, mediatype: str, media_b64: str, mimetype: str, filename: str,
                          caption: str = "", *, delay_ms: int = 0, quoted: dict[str, Any] | None = None) -> str | None:
         """Картинка / видео / документ (base64). mediatype: image | video | document. quoted — ответом на сообщение."""
