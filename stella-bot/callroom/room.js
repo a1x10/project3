@@ -506,7 +506,8 @@ class Room {
     this.time = 0;
     this.fixedLevel = null;
     this.ready = this.load();
-    if (!opts.manual) this.timer = setInterval(() => this.frame(), 1000 / FPS);
+    this.tracks = new Set();
+    if (!opts.manual) this.resume();
   }
 
   async load() {
@@ -548,6 +549,30 @@ class Room {
     let sum = 0;
     for (const v of this.buf) sum += v * v;
     return Math.sqrt(sum / this.buf.length);
+  }
+
+  // рисуем только пока идёт видеозвонок: звонок кончился (камеру отпустили) — комната спит, процессор свободен
+  resume() {
+    if (!this.timer && !this.opts.manual) {
+      this.clock.getDelta();
+      this.timer = setInterval(() => this.frame(), 1000 / FPS);
+    }
+  }
+
+  pause() {
+    if (this.timer) { clearInterval(this.timer); this.timer = null; }
+  }
+
+  watch(track) {
+    this.tracks.add(track);
+    this.resume();
+    const done = () => {
+      this.tracks.delete(track);
+      if (![...this.tracks].some((t) => t.readyState === "live")) this.pause();
+    };
+    track.addEventListener("ended", done);
+    const stop = track.stop.bind(track);
+    track.stop = () => { stop(); done(); };
   }
 
   act(name) {
@@ -628,6 +653,7 @@ function install() {
     const r = ensure();
     window.__stellaVideo = true;
     const tracks = r.canvas.captureStream(FPS).getVideoTracks();
+    tracks.forEach((t) => r.watch(t));
     if (audio) {
       tracks.push(...audio.getAudioTracks());
       r.listen(audio.getAudioTracks()[0]);
