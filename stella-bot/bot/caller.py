@@ -589,6 +589,11 @@ async def main() -> None:
     server = uvicorn.Server(uvicorn.Config(make_app(caller), host="0.0.0.0", port=PORT, log_level="warning"))
     serve = asyncio.ensure_future(server.serve())
     async with async_playwright() as pw:
+        for lock in ("SingletonLock", "SingletonCookie", "SingletonSocket"):  # замки браузера от прошлого запуска
+            try:
+                os.remove(data / "profile" / lock)
+            except OSError:
+                pass
         ctx = await pw.chromium.launch_persistent_context(
             str(data / "profile"), headless=False, viewport={"width": 1280, "height": 860}, locale="en-US",
             args=["--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
