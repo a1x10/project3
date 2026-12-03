@@ -349,6 +349,13 @@ class Phone:
                 log.warning("звонки: окно %d не снять: %s", i, exc)
         log.warning("звонки: кнопки в окнах: %s", (await self.buttons())[:80])
 
+    async def room_sleep(self) -> None:
+        for page in self.pages():
+            try:
+                await page.evaluate("() => window.__stella && window.__stella.sleep()")
+            except Exception:
+                continue
+
     async def video(self) -> bool:
         """Идёт видеозвонок: WhatsApp попросил камеру (её подменяет комната)."""
         for page in self.pages():
@@ -548,6 +555,7 @@ class Caller:
             watcher.cancel()
             if await phone.in_call():
                 await phone.click(END)
+            await phone.room_sleep()  # звонок кончился — комната не рисуется, процессор свободен
             record["seconds"] = int(time.monotonic() - started)
             log.warning("звонки: звонок закончился за %d с — %s", record["seconds"], record["result"])
 

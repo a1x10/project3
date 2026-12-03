@@ -507,7 +507,6 @@ class Room {
     this.time = 0;
     this.fixedLevel = null;
     this.ready = this.load();
-    this.tracks = new Set();
     if (!opts.manual) this.resume();
   }
 
@@ -562,18 +561,6 @@ class Room {
 
   pause() {
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
-  }
-
-  watch(track) {
-    this.tracks.add(track);
-    this.resume();
-    const done = () => {
-      this.tracks.delete(track);
-      if (![...this.tracks].some((t) => t.readyState === "live")) this.pause();
-    };
-    track.addEventListener("ended", done);
-    const stop = track.stop.bind(track);
-    track.stop = () => { stop(); done(); };
   }
 
   act(name) {
@@ -654,7 +641,7 @@ function install() {
     const r = ensure();
     window.__stellaVideo = true;
     const tracks = r.canvas.captureStream(FPS).getVideoTracks();
-    tracks.forEach((t) => r.watch(t));
+    r.resume();  // усыпляет комнату служба звонков, когда звонок закончился (window.__stella.sleep)
     if (audio) {
       tracks.push(...audio.getAudioTracks());
       r.listen(audio.getAudioTracks()[0]);
@@ -674,6 +661,7 @@ function install() {
   window.__stella = {
     make: (opts) => new Room(opts),
     act: (name) => { if (room) room.act(name); return !!room; },
+    sleep: () => { if (room) room.pause(); return !!room; },
     room: () => room,
     start: () => ensure(),
   };
