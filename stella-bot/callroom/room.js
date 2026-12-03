@@ -6,8 +6,9 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 
-// вертикально, как видео с телефона; небольшой размер и 15 кадров — сервер рисует без видеокарты
-const W = 360, H = 640, FPS = 12;
+// WhatsApp Web отправляет видео с компьютера горизонтальным — кадр сразу 16:9 (без чёрных полос);
+// небольшой размер и 12 кадров — сервер рисует без видеокарты
+const W = 640, H = 360, FPS = 12;
 // полный адрес: окно звонка бывает пустым (about:blank), относительный путь там не работает
 const MODEL_URL = (typeof location !== "undefined" && /^https?:$/.test(location.protocol) ? location.origin
   : "https://web.whatsapp.com") + "/__stella/stella.vrm";
@@ -484,13 +485,13 @@ class Room {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color("#a8c4a0");
-    this.camera = new THREE.PerspectiveCamera(opts.circle ? 42 : (h > w ? 62 : 48), w / h, 0.05, 30);
+    this.camera = new THREE.PerspectiveCamera(opts.circle ? 42 : (h > w ? 62 : 40), w / h, 0.05, 30);
     if (opts.circle) {  // кружок: крупно, лицо и плечи над столом
       this.camera.position.set(0.05, 1.28, -0.75);
       this.camera.lookAt(0, 1.08, CHAIR_Z);
     } else {
       this.camera.position.copy(CAMERA_POS);
-      this.camera.lookAt(0, h > w ? 1.12 : 1.02, CHAIR_Z);
+      this.camera.lookAt(0, 1.12, CHAIR_Z);
     }
     buildRoom(this.scene);
     this.penguin = buildPenguin();
