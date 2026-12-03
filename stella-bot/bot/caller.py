@@ -357,6 +357,7 @@ class Caller:
     max_minutes: float = 10
     max_per_day: int = 30
     _hinted: float = -1e9
+    _skipped: float = -1e9
 
     def __post_init__(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -371,8 +372,9 @@ class Caller:
         (self.data_dir / "state.json").write_text(json.dumps({"enabled": on}))
 
     def today_calls(self) -> int:
+        """Сколько звонков сегодня состоялось (неудачные попытки взять трубку — не в счёт)."""
         day = time.strftime("%Y-%m-%d")
-        return sum(1 for c in self.calls if c.get("day") == day)
+        return sum(1 for c in self.calls if c.get("day") == day and c.get("connected"))
 
     def status(self) -> dict[str, Any]:
         return {"state": self.state, "detail": self.detail, "enabled": self.enabled,
@@ -394,17 +396,21 @@ class Caller:
         if not ringing:
             self._set("ready" if self.enabled else "off", "жду звонков" if self.enabled else "звонки выключены")
             return
-        log.warning("звонки: входящий звонок")
         if not self.enabled:
-            self.detail = "звонят, но звонки выключены"
-            return
+            return self._skip("звонят, но звонки выключены (кнопка в панели)")
         if not self.key:
-            self.detail = "звонят, но нет ключа ElevenLabs (ELEVENLABS_API_KEY)"
-            return
+            return self._skip("звонят, но нет ключа ElevenLabs (ELEVENLABS_API_KEY)")
         if self.today_calls() >= self.max_per_day:
-            self.detail = f"звонят, но на сегодня лимит {self.max_per_day} звонков"
-            return
+            return self._skip(f"звонят, но на сегодня лимит {self.max_per_day} звонков (CALL_MAX_PER_DAY)")
+        log.warning("звонки: входящий звонок")
         await self.handle_call()
+
+    def _skip(self, reason: str) -> None:
+        """Звонок не берём — причину в лог (не чаще раза в 30 с), чтобы было видно, почему."""
+        self.detail = reason
+        if time.monotonic() - self._skipped > 30:
+            self._skipped = time.monotonic()
+            log.warning("звонки: %s", reason)
 
     def _set(self, state: str, detail: str) -> None:
         if state != self.state:
@@ -430,6 +436,7 @@ class Caller:
                 record["result"] = "не получилось взять трубку"
                 return
             log.warning("звонки: «Принять» пропало — считаю, что звонок идёт (закончу по тишине)")
+        record["connected"] = True
         self.state, self.detail = "in_call", "говорю"
         stop = asyncio.Event()
 

@@ -292,3 +292,12 @@ def test_group_call_buttons_match():
 
     assert re.match(caller.ACCEPT, "Join", re.I) and re.match(caller.ACCEPT, "Присоединиться", re.I)
     assert re.match(caller.DECLINE, "Ignore", re.I) and not re.match(caller.ACCEPT, "Reply", re.I)
+
+
+def test_failed_attempts_do_not_eat_daily_limit(tmp_path):
+    import time as _t
+
+    c = caller.Caller(Path(tmp_path), max_per_day=2)
+    day = _t.strftime("%Y-%m-%d")
+    c.calls = [{"day": day, "result": "не получилось взять трубку"}] * 50 + [{"day": day, "connected": True}]
+    assert c.today_calls() == 1  # 50 неудачных попыток — не в счёт
