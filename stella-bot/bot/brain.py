@@ -593,6 +593,11 @@ class Brain:
                     return
             self._decision(inc, "чат на паузе (снять: «стелла вернись»)")
             return
+        if inc.kind == "document" and not chat["is_group"] and self._vrm_name(inc):
+            if self.s.is_admin(phone_of(sender.jid) or sender.phone):  # модель Стеллы для видеозвонков — от владельца
+                self._decision(inc, "модель Стеллы для видеозвонков")
+                self.spawn(self._save_call_model(chat, inc))
+                return
         if self.s.video_dl_enabled and inc.text:
             from .video_dl import find_links
 
@@ -654,6 +659,37 @@ class Brain:
         elif level == CONTINUE:
             self._decision(inc, "возможно, ей — модель решит, ответить ли")
         self.runners.setdefault(inc.chat_jid, ChatRunner(self, inc.chat_jid)).feed(inc, level)
+
+    @staticmethod
+    def _vrm_name(inc: Incoming) -> str:
+        doc = (inc.raw_message or {}).get("documentMessage") or {}
+        name = str(doc.get("fileName") or doc.get("title") or "")
+        return name if name.lower().endswith(".vrm") else ""
+
+    async def _save_call_model(self, chat: dict[str, Any], inc: Incoming) -> None:
+        """Владелец прислал .vrm — это Стелла для видеозвонков: кладём в data/caller/stella.vrm (служба подхватит)."""
+        from pathlib import Path
+
+        try:
+            data = await self.evo.media_base64(inc.raw_key, inc.raw_message)
+            if not data or data[:4] != b"glTF":
+                raise ValueError("это не VRM-модель")
+            if len(data) > 80 * 1024 * 1024:
+                raise ValueError("модель больше 80 МБ")
+            folder = Path(self.s.data_dir) / "caller"
+            folder.mkdir(parents=True, exist_ok=True)
+            tmp = folder / "stella.vrm.tmp"
+            tmp.write_bytes(data)
+            tmp.replace(folder / "stella.vrm")
+            log.warning("модель Стеллы для видеозвонков сохранена (%d МБ)", len(data) // (1024 * 1024))
+            text = ["модель сохранила 👍 теперь в видеозвонке меня будет видно в моей комнате",
+                    "служба звонков подхватит её сама за пару секунд"]
+        except Exception as exc:
+            log.warning("модель для видеозвонков не сохранилась: %s", exc)
+            text = [f"не получилось сохранить модель: {str(exc)[:120]}"]
+        from .casino import CasinoResult
+
+        await self.outbox.send_result(chat, CasinoResult(text), reply_to=inc)
 
     async def _send_linked_video(self, chat: dict[str, Any], inc: Incoming, url: str, *, direct: bool) -> None:
         """Скинули ролик (TikTok, YouTube, Instagram, VK…) — скачать и прислать видео ответом на это сообщение.

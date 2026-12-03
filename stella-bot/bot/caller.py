@@ -66,7 +66,10 @@ VOICE_PROMPT = """Ты — Стелла, девушка-подросток с х
 объяснений. Без мата. Эмоции — голосом и словами. Если не расслышала — переспроси.
 Вообще ты ИИ (тебя создал {creator}). Сама об этом не говоришь, но если тебя всерьёз и прямо спросят, живая ли ты,
 не ври — скажи с юмором, что ты ИИ-подруга. Не флиртуешь и ни с кем не «встречаешься», не просишь личные данные,
-адреса и фото, не зовёшь встретиться. Если человек прощается — попрощайся и закончи разговор."""
+адреса и фото, не зовёшь встретиться. Если человек прощается — попрощайся и закончи разговор.
+Если это видеозвонок, тебя видно в твоей комнате: стены из зелёного кирпича, стол с компьютером, полка с книгами,
+на стене картина «Бобры правят миром», и у тебя есть питомец — пингвин. Попросят показать комнату — расскажи, что
+тут есть (ты при этом ходишь по комнате). Можешь сказать, что сидишь за компом, читаешь, или взять пингвина."""
 
 
 def env(name: str, default: str = "") -> str:
@@ -112,7 +115,10 @@ async def ensure_agent(http: httpx.AsyncClient, key: str, data_dir: Path, person
         agents = {}
     agents = agents if isinstance(agents, dict) else {}
     mine = agents.get(persona)
-    if isinstance(mine, dict) and mine.get("id") and mine.get("voice") == voice:
+    import hashlib
+
+    prompt_hash = hashlib.sha256(p["prompt"].encode()).hexdigest()[:12]
+    if isinstance(mine, dict) and mine.get("id") and mine.get("voice") == voice and mine.get("prompt") == prompt_hash:
         return str(mine["id"])
     body = {
         "name": p["name"],
@@ -134,7 +140,7 @@ async def ensure_agent(http: httpx.AsyncClient, key: str, data_dir: Path, person
     if not agent:
         raise RuntimeError("ElevenLabs не вернул agent_id")
     agents = {k: v for k, v in agents.items() if k in PERSONAS}  # старый формат {"agent_id": …} — выкидываем
-    agents[persona] = {"id": agent, "voice": voice}
+    agents[persona] = {"id": agent, "voice": voice, "prompt": prompt_hash}
     saved.write_text(json.dumps(agents))
     log.warning("звонки: создан голосовой агент ElevenLabs %s (%s)", agent, persona)
     return agent
@@ -185,7 +191,8 @@ def _peak(chunk: bytes) -> int:
 
 
 async def bridge(url: str, audio: Any, stop: asyncio.Event, *, max_seconds: float,
-                 connect: Callable[..., Any] | None = None, silence_seconds: float = 45) -> str:
+                 connect: Callable[..., Any] | None = None, silence_seconds: float = 45,
+                 on_text: Callable[[str, str], Awaitable[None]] | None = None) -> str:
     """Разговор: голос звонящего → агенту, голос агента → в звонок. -> почему закончился."""
     if connect is None:
         import websockets
@@ -255,9 +262,13 @@ async def bridge(url: str, audio: Any, stop: asyncio.Event, *, max_seconds: floa
                 elif kind == "user_transcript":
                     said = (msg.get("user_transcription_event") or {}).get("user_transcript")
                     log.warning("звонки: агент услышал: %s", str(said or "")[:120])
+                    if on_text is not None and said:
+                        await on_text("user", str(said))
                 elif kind == "agent_response":
                     said = (msg.get("agent_response_event") or {}).get("agent_response")
                     log.warning("звонки: агент ответил: %s", str(said or "")[:120])
+                    if on_text is not None and said:
+                        await on_text("agent", str(said))
                 elif kind == "ping":
                     event = (msg.get("ping_event") or {}).get("event_id")
                     await ws.send(json.dumps({"type": "pong", "event_id": event}))
@@ -310,6 +321,26 @@ class Phone:
     async def ready(self) -> bool:
         return bool(await self.page.evaluate(READY_JS))
 
+    async def room(self, name: str) -> bool:
+        """Сказать Стелле в видеокомнате, что делать (tour, penguin, fall…). True — если комната есть."""
+        ok = False
+        for page in self.pages():
+            try:
+                ok = bool(await page.evaluate("(n) => !!(window.__stella && window.__stella.act(n))", name)) or ok
+            except Exception:
+                continue
+        return ok
+
+    async def video(self) -> bool:
+        """Идёт видеозвонок: WhatsApp попросил камеру (её подменяет комната)."""
+        for page in self.pages():
+            try:
+                if await page.evaluate("() => !!window.__stellaVideo"):
+                    return True
+            except Exception:
+                continue
+        return False
+
     async def ringing(self) -> bool:
         """Входящий звонок: есть и «Принять», и «Отклонить» (просто «Ответить» в меню сообщения — не звонок)."""
         return await self.find(ACCEPT) is not None and await self.find(DECLINE) is not None
@@ -357,6 +388,8 @@ class Caller:
     max_minutes: float = 10
     max_per_day: int = 30
     _hinted: float = -1e9
+    ctx: Any = None
+    room_ready: bool = False
     _skipped: float = -1e9
 
     def __post_init__(self) -> None:
@@ -378,7 +411,8 @@ class Caller:
 
     def status(self) -> dict[str, Any]:
         return {"state": self.state, "detail": self.detail, "enabled": self.enabled,
-                "has_key": bool(self.key), "today": self.today_calls(), "recent": self.calls[-10:]}
+                "has_key": bool(self.key), "today": self.today_calls(), "recent": self.calls[-10:],
+                "video_room": self.room_ready}
 
     async def tick(self) -> None:
         phone = self.phone
@@ -395,6 +429,10 @@ class Caller:
             return
         if not ringing:
             self._set("ready" if self.enabled else "off", "жду звонков" if self.enabled else "звонки выключены")
+            if not self.room_ready and self.ctx is not None and model_path(self.data_dir).exists():
+                self.room_ready = await install_room(self.ctx, self.data_dir)  # модель прислали — включаем видео
+                if self.room_ready:
+                    await phone.page.reload()
             return
         if not self.enabled:
             return self._skip("звонят, но звонки выключены (кнопка в панели)")
@@ -452,12 +490,29 @@ class Caller:
 
         watcher = asyncio.ensure_future(watch())
         try:
+            video = False
+            for _ in range(4):  # видеозвонок? WhatsApp просит камеру сразу после ответа
+                if await phone.video():
+                    video = True
+                    break
+                await asyncio.sleep(0.5)
             async with httpx.AsyncClient(timeout=30) as http:
-                persona = call_persona(self.data_dir)
-                log.warning("звонки: отвечает %s", "Марк" if persona == "mark" else "Стелла")
+                persona = "stella" if video else call_persona(self.data_dir)  # на видео — всегда Стелла
+                log.warning("звонки: %s, отвечает %s", "видеозвонок" if video else "голосовой звонок",
+                            "Марк" if persona == "mark" else "Стелла")
                 agent = await ensure_agent(http, self.key, self.data_dir, persona)
                 url = await signed_url(http, self.key, agent)
-            record["result"] = await bridge(url, self.audio, stop, max_seconds=self.max_minutes * 60)
+            if video:
+                await phone.room("greet")  # встаёт, подходит к камере, машет: «о, ты тут»
+
+            async def on_text(who: str, text: str) -> None:
+                action = room_action(text) if video else None
+                if action:
+                    log.warning("звонки: в комнате — %s", action)
+                    await phone.room(action)
+
+            record["result"] = await bridge(url, self.audio, stop, max_seconds=self.max_minutes * 60,
+                                            on_text=on_text)
         except Exception as exc:
             log.warning("звонки: агент ElevenLabs не подключился — кладу трубку: %s", exc)
             record["result"] = f"ошибка: {str(exc)[:150]}"
@@ -529,6 +584,50 @@ def setup_display_and_sound() -> None:
     log.warning("звонки: экран и звук готовы")
 
 
+ROOM_JS = Path(__file__).parent / "static" / "callroom.js"
+
+
+def model_path(data_dir: Path) -> Path:
+    return data_dir / "stella.vrm"
+
+
+async def install_room(ctx: Any, data_dir: Path) -> bool:
+    """Видеозвонки: камера = 3D-комната со Стеллой. Без модели (data/caller/stella.vrm) — не ставим."""
+    model = model_path(data_dir)
+    if not model.exists() or not ROOM_JS.exists():
+        log.warning("звонки: модели Стеллы для видео нет (пришли .vrm Стелле в личку) — видео без комнаты")
+        return False
+
+    async def serve_model(route: Any) -> None:
+        await route.fulfill(path=str(model), content_type="model/gltf-binary")
+
+    await ctx.route("**/__stella/stella.vrm", serve_model)
+    await ctx.add_init_script(path=str(ROOM_JS))
+    log.warning("звонки: видеокомната со Стеллой включена")
+    return True
+
+
+# что она делает в комнате по словам в разговоре (своим и звонящего)
+ROOM_ACTIONS = [
+    (r"комнат|экскурс|где ты живёшь|где ты живешь|покажи.*(где|что у тебя)", "tour"),
+    (r"пингвин", "penguin"),
+    (r"упад|упал|свалил", "fall"),
+    (r"чита|книг", "read"),
+    (r"монитор|компьютер|комп\b|код", "monitor"),
+    (r"телефон|трубк", "phone"),
+    (r"помаши|помахай|привет", "wave"),
+    (r"улыбн|улыбк", "smile"),
+]
+
+
+def room_action(text: str) -> str | None:
+    t = (text or "").lower()
+    for pattern, action in ROOM_ACTIONS:
+        if re.search(pattern, t):
+            return action
+    return None
+
+
 def make_app(caller: Caller) -> Any:
     from fastapi import FastAPI, Header, HTTPException
 
@@ -596,9 +695,14 @@ async def main() -> None:
                 pass
         ctx = await pw.chromium.launch_persistent_context(
             str(data / "profile"), headless=False, viewport={"width": 1280, "height": 860}, locale="en-US",
+            bypass_csp=True,  # скрипт комнаты грузит модель Стеллы — CSP WhatsApp бы не дал
             args=["--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
-                  "--disable-features=MediaSessionService"],
-            permissions=["microphone", "notifications"])
+                  "--disable-features=MediaSessionService", "--disable-background-timer-throttling",
+                  "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
+                  "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+            permissions=["microphone", "camera", "notifications"])
+        caller.ctx = ctx
+        caller.room_ready = await install_room(ctx, data)
         ctx.on("page", lambda p: log.warning("звонки: открылось новое окно браузера %s", p.url))
         page = ctx.pages[0] if ctx.pages else await ctx.new_page()
         await page.goto("https://web.whatsapp.com/", wait_until="domcontentloaded", timeout=120000)

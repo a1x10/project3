@@ -147,7 +147,7 @@ async def test_phone_takes_call_and_hangs_up(page, tmp_path, monkeypatch):
     async def fake_url(http, key, agent):
         return "wss://fake"
 
-    async def fake_bridge(url, audio, stop, *, max_seconds):
+    async def fake_bridge(url, audio, stop, *, max_seconds, **kw):
         assert await page.evaluate("!!window.accepted")
         return "агент закончил разговор"
 
@@ -195,7 +195,7 @@ async def test_call_in_separate_window(page, tmp_path, monkeypatch):
     async def fake_url(http, key, agent):
         return "wss://fake"
 
-    async def fake_bridge(url, audio, stop, *, max_seconds):
+    async def fake_bridge(url, audio, stop, *, max_seconds, **kw):
         assert len(phone.pages()) == 2 and await phone.in_call()
         return "агент закончил разговор"
 
@@ -301,3 +301,71 @@ def test_failed_attempts_do_not_eat_daily_limit(tmp_path):
     day = _t.strftime("%Y-%m-%d")
     c.calls = [{"day": day, "result": "не получилось взять трубку"}] * 50 + [{"day": day, "connected": True}]
     assert c.today_calls() == 1  # 50 неудачных попыток — не в счёт
+
+
+def test_room_actions_from_words():
+    assert caller.room_action("покажи свою комнату") == "tour"
+    assert caller.room_action("а где твой пингвин?") == "penguin"
+    assert caller.room_action("упади со стула") == "fall"
+    assert caller.room_action("ну как дела") is None
+
+
+async def test_owner_sends_vrm_model(brain):
+    from pathlib import Path
+
+    from .conftest import OWNER, settle, upsert
+
+    owner = f"{OWNER}@s.whatsapp.net"
+    brain.evo.media = b"glTF" + b"\x00" * 100
+    msg = {"documentMessage": {"fileName": "stella.vrm", "mimetype": "application/octet-stream"}}
+    await brain.handle_payload(upsert(chat=owner, sender=owner, message=msg, message_type="documentMessage"))
+    await settle(brain)
+    saved = Path(brain.s.data_dir) / "caller" / "stella.vrm"
+    assert saved.read_bytes().startswith(b"glTF")
+    assert any("модель сохранила" in (m.get("text") or "") for m in brain.evo.sent)
+    assert not brain.llm.calls  # модель не зовём
+
+
+async def test_stranger_vrm_is_not_saved(brain):
+    from pathlib import Path
+
+    from .conftest import VASYA, settle, upsert
+
+    brain.evo.media = b"glTF" + b"\x00" * 100
+    brain.llm.queue = ["ок"]
+    msg = {"documentMessage": {"fileName": "x.vrm"}}
+    await brain.handle_payload(upsert(chat=VASYA, sender=VASYA, message=msg, message_type="documentMessage"))
+    await settle(brain)
+    assert not (Path(brain.s.data_dir) / "caller" / "stella.vrm").exists()
+
+
+async def test_video_call_is_always_stella_and_room_reacts(page, tmp_path, monkeypatch):
+    await page.set_content(FAKE_WA.replace("window.accepted = true;", """window.accepted = true;
+  window.__stellaVideo = true;
+  window.acts = [];
+  window.__stella = {act: (n) => { window.acts.push(n); return true; }};"""))
+    (Path(tmp_path) / "persona.json").write_text(json.dumps({"persona": "mark"}))  # в голосовых — Марк
+    phone = caller.Phone(page, page.ctx)
+    c = caller.Caller(Path(tmp_path), key="k")
+    c.phone = phone
+    asked = []
+
+    async def fake_agent(http, key, data_dir, persona="stella"):
+        asked.append(persona)
+        return "a"
+
+    async def fake_url(http, key, agent):
+        return "wss://fake"
+
+    async def fake_bridge(url, audio, stop, *, max_seconds, on_text=None, **kw):
+        await on_text("user", "покажи комнату")
+        await on_text("agent", "смотри, вот мой пингвин")
+        return "агент закончил разговор"
+
+    monkeypatch.setattr(caller, "ensure_agent", fake_agent)
+    monkeypatch.setattr(caller, "signed_url", fake_url)
+    monkeypatch.setattr(caller, "bridge", fake_bridge)
+    await page.evaluate("ring()")
+    await c.tick()
+    assert asked == ["stella"]  # на видео — всегда Стелла, даже если в голосовых выбран Марк
+    assert await page.evaluate("window.acts") == ["greet", "tour", "penguin"]
