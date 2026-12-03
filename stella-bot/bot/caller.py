@@ -475,20 +475,58 @@ def _run(*cmd: str, check: bool = True) -> None:
     subprocess.run(list(cmd), check=check, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
 
 
+def _clean_leftovers(display: str) -> None:
+    """После падения в контейнере остаются хвосты: замок экрана Xvfb, живой или «мёртвый» PulseAudio. Убираем."""
+    import glob
+    import shutil
+
+    num = display.lstrip(":")
+    for cmd in (["pkill", "-f", f"Xvfb {display}"], ["pulseaudio", "--kill"], ["pkill", "-x", "pulseaudio"]):
+        try:  # pkill может не быть в образе — не беда
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    time.sleep(0.5)
+    for path in [f"/tmp/.X{num}-lock", f"/tmp/.X11-unix/X{num}", *glob.glob("/tmp/pulse-*"),
+                 *glob.glob(os.path.expanduser("~/.config/pulse/*-runtime")),
+                 *glob.glob(os.path.expanduser("~/.config/pulse/*.pid"))]:
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                os.remove(path)
+        except OSError:
+            pass
+
+
+def _sinks() -> str:
+    res = subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True, text=True)
+    res_src = subprocess.run(["pactl", "list", "short", "sources"], capture_output=True, text=True)
+    return res.stdout + res_src.stdout
+
+
 def setup_display_and_sound() -> None:
     os.environ.setdefault("DISPLAY", ":99")
+    _clean_leftovers(os.environ["DISPLAY"])
     subprocess.Popen(["Xvfb", os.environ["DISPLAY"], "-screen", "0", "1280x900x24", "-nolisten", "tcp"],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    _run("pulseaudio", "--start", "--exit-idle-time=-1", "--disallow-exit")
-    for _ in range(20):
+    _run("pulseaudio", "--start", "--exit-idle-time=-1", "--disallow-exit", check=False)
+    for _ in range(40):
         if subprocess.run(["pactl", "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
             break
         time.sleep(0.5)
-    _run("pactl", "load-module", "module-null-sink", "sink_name=call_out")
-    _run("pactl", "load-module", "module-null-sink", "sink_name=agent_out")
-    _run("pactl", "load-module", "module-remap-source", "master=agent_out.monitor", "source_name=agent_mic")
+    else:
+        raise RuntimeError("PulseAudio не запустился")
+    have = _sinks()  # уже настроено (служба перезапустилась без перезапуска контейнера) — второй раз не создаём
+    if "call_out" not in have:
+        _run("pactl", "load-module", "module-null-sink", "sink_name=call_out")
+    if "agent_out" not in have:
+        _run("pactl", "load-module", "module-null-sink", "sink_name=agent_out")
+    if "agent_mic" not in have:
+        _run("pactl", "load-module", "module-remap-source", "master=agent_out.monitor", "source_name=agent_mic")
     _run("pactl", "set-default-sink", "call_out")
     _run("pactl", "set-default-source", "agent_mic")
+    log.warning("звонки: экран и звук готовы")
 
 
 def make_app(caller: Caller) -> Any:
