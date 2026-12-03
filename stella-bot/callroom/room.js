@@ -7,7 +7,9 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 
 const W = 640, H = 480, FPS = 20;
-const MODEL_URL = "/__stella/stella.vrm";
+// полный адрес: окно звонка бывает пустым (about:blank), относительный путь там не работает
+const MODEL_URL = (typeof location !== "undefined" && /^https?:$/.test(location.protocol) ? location.origin
+  : "https://web.whatsapp.com") + "/__stella/stella.vrm";
 const DESK_Z = -1.2, CHAIR_Z = -1.85, SEAT_Y = 0.47;
 const MONITOR = new THREE.Vector3(-0.45, 1.05, -1.1);
 const PAINTING = new THREE.Vector3(0.95, 1.5, -2.95);
@@ -569,6 +571,7 @@ class Room {
     }
     this.penguinIdle(dt);
     this.renderer.render(this.scene, this.camera);
+    window.__stellaFrames = (window.__stellaFrames || 0) + 1;
   }
 
   handPos(s, name) {
@@ -616,6 +619,7 @@ function install() {
   const ensure = () => (room = room || new Room());
   const origGUM = md.getUserMedia.bind(md);
   md.getUserMedia = async (c) => {
+    try { (window.__stellaGUM = window.__stellaGUM || []).push(JSON.stringify(c)); } catch (e) {}
     if (!c || !c.video) return origGUM(c);
     const audio = c.audio ? await origGUM({ audio: c.audio }) : null;
     const r = ensure();

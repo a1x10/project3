@@ -39,6 +39,9 @@ END = r"^(end call|hang up|leave call|завершить|завершить зв
 IN_CALL = (r"^(end call|hang up|leave call|завершить|завершить звонок|положить трубку|сбросить|mute|unmute|"
            r"mute microphone|unmute microphone|turn off microphone|turn on microphone|выключить микрофон|"
            r"включить микрофон)$")
+# у видеозвонка в WhatsApp Web камера может быть выключена при ответе — включаем
+CAMERA_ON = (r"^(turn on camera|turn camera on|start video|start camera|camera on|video on|switch on camera|"
+             r"включить камеру|включить видео|камера выключена|видео выключено)$")
 DECLINE = r"^(decline|decline call|reject|ignore|dismiss|отклонить|отклонить звонок|игнорировать|не сейчас)$"
 USE_HERE = r"^(use here|использовать здесь)$"
 FALLBACK_VOICE = "EXAVITQu4vr4xnSDxMaL"  # Sarah — стандартный голос, есть в любом аккаунте ElevenLabs
@@ -331,6 +334,21 @@ class Phone:
                 continue
         return ok
 
+    async def diagnose(self, folder: Path) -> None:
+        """Видеозвонок: скриншоты всех окон и что WhatsApp просил у камеры — в лог и в data/caller."""
+        for i, page in enumerate(self.pages()):
+            try:
+                await page.screenshot(path=str(folder / f"call_window_{i}.png"), timeout=5000)
+                info = await page.evaluate("""() => ({url: location.href, gum: window.__stellaGUM || [],
+                    frames: window.__stellaFrames || 0, room: !!(window.__stella && window.__stella.room()),
+                    stella: !!(window.__stella && window.__stella.room() && window.__stella.room().stella),
+                    videos: [...document.querySelectorAll('video')].map(v => [v.videoWidth, v.videoHeight,
+                      v.srcObject ? v.srcObject.getTracks().map(t => t.kind + ':' + t.readyState + (t.enabled ? '' : ':off')).join(',') : '-'])})""")
+                log.warning("звонки: окно %d: %s", i, json.dumps(info, ensure_ascii=False)[:900])
+            except Exception as exc:
+                log.warning("звонки: окно %d не снять: %s", i, exc)
+        log.warning("звонки: кнопки в окнах: %s", (await self.buttons())[:80])
+
     async def video(self) -> bool:
         """Идёт видеозвонок: WhatsApp попросил камеру (её подменяет комната)."""
         for page in self.pages():
@@ -504,6 +522,15 @@ class Caller:
                 url = await signed_url(http, self.key, agent)
             if video:
                 await phone.room("greet")  # встаёт, подходит к камере, машет: «о, ты тут»
+
+                async def camera_check() -> None:
+                    await asyncio.sleep(4)
+                    label = await phone.click(CAMERA_ON)
+                    if label:
+                        log.warning("звонки: камера была выключена — включила (%s)", label)
+                    await phone.diagnose(self.data_dir)
+
+                asyncio.ensure_future(camera_check())
 
             async def on_text(who: str, text: str) -> None:
                 action = room_action(text) if video else None
