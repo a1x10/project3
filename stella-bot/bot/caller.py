@@ -1,0 +1,539 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import os
+import re
+import subprocess
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+import httpx
+
+log = logging.getLogger("stella.caller")
+
+API = "https://api.elevenlabs.io/v1"
+PORT = 8090
+ACCEPT = (r"^(accept|answer|accept call|answer call|join|join call|принять|ответить|принять звонок|"
+          r"ответить на звонок|присоединиться|войти в звонок)$")
+END = r"^(end call|hang up|leave call|завершить|завершить звонок|положить трубку|сбросить)$"
+IN_CALL = (r"^(end call|hang up|leave call|завершить|завершить звонок|положить трубку|сбросить|mute|unmute|"
+           r"mute microphone|unmute microphone|turn off microphone|turn on microphone|выключить микрофон|"
+           r"включить микрофон)$")
+DECLINE = r"^(decline|decline call|reject|ignore|dismiss|отклонить|отклонить звонок|игнорировать|не сейчас)$"
+USE_HERE = r"^(use here|использовать здесь)$"
+FALLBACK_VOICE = "EXAVITQu4vr4xnSDxMaL"
+CHUNK = 3200
+
+FIND_BUTTON_JS = """(pattern) => {
+  const re = new RegExp(pattern, 'i');
+  const els = document.querySelectorAll('button,[role="button"],[aria-label],[title]');
+  for (const el of els) {
+    for (const label of [el.getAttribute('aria-label'), el.getAttribute('title'), el.innerText]) {
+      const t = (label || '').trim();
+      if (!t || t.length > 40 || !re.test(t)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return {x: r.x + r.width / 2, y: r.y + r.height / 2, label: t};
+    }
+  }
+  return null;
+}"""
+READY_JS = """() => !!document.querySelector('#pane-side,[aria-label="Chat list"],[aria-label="Список чатов"],'
+  + '[data-testid="chat-list"],[aria-label="Чаты"],[aria-label="Chats"]')"""
+QR_SELECTOR = "canvas[aria-label], div[data-ref] canvas, canvas"
+
+VOICE_PROMPT = """Ты — Стелла, девушка-подросток с характером. Тебе звонят в WhatsApp, и ты говоришь голосом.
+Говори по-русски, коротко и живо, как в обычном телефонном разговоре: одна-две фразы, без списков и длинных
+объяснений. Без мата. Эмоции — голосом и словами. Если не расслышала — переспроси.
+Вообще ты ИИ (тебя создал {creator}). Сама об этом не говоришь, но если тебя всерьёз и прямо спросят, живая ли ты,
+не ври — скажи с юмором, что ты ИИ-подруга. Не флиртуешь и ни с кем не «встречаешься», не просишь личные данные,
+адреса и фото, не зовёшь встретиться. Если человек прощается — попрощайся и закончи разговор."""
+
+
+def env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+MARK_PROMPT = """Ты — Марк, ленивый пацан-подросток. Тебе звонят в WhatsApp, и ты говоришь голосом.
+Говори по-русски, коротко и лениво, как обычный пацан по телефону: «ну», «чё», «давай», «лан». Одна-две фразы.
+Без мата. Ворчишь, но помогаешь нормально. Если не расслышал — переспроси.
+Вообще ты ИИ (тебя создал {creator}). Сам об этом не говоришь, но если тебя всерьёз и прямо спросят, живой ли ты,
+не ври. Не флиртуешь, не просишь личные данные, адреса и фото, не зовёшь встретиться. Если человек прощается —
+попрощайся и закончи разговор."""
+
+PERSONAS = {
+    "stella": {"name": "Стелла (звонки WhatsApp)", "first": "алло, это стелла", "prompt": VOICE_PROMPT,
+               "voice_env": "ELEVENLABS_VOICE_STELLA", "voice": "OowtKaZH9N7iuGbsd00l"},
+    "mark": {"name": "Марк (звонки WhatsApp)", "first": "алло, марк слушает", "prompt": MARK_PROMPT,
+             "voice_env": "ELEVENLABS_VOICE_MARK", "voice": "g1G73EpCIdK4HUyDiLYF"},
+}
+FALLBACK_MARK = "TX3LPaxmHKxFdv7VOQHJ"
+
+
+def call_persona(data_dir: Path) -> str:
+    try:
+        value = str(json.loads((data_dir / "persona.json").read_text()).get("persona") or "")
+    except (OSError, ValueError):
+        value = ""
+    return value if value in PERSONAS else "stella"
+
+
+async def ensure_agent(http: httpx.AsyncClient, key: str, data_dir: Path, persona: str = "stella") -> str:
+    p = PERSONAS.get(persona, PERSONAS["stella"])
+    if persona == "stella" and env("ELEVENLABS_AGENT_ID"):
+        return env("ELEVENLABS_AGENT_ID")
+    voice = env(p["voice_env"]) or p["voice"]
+    saved = data_dir / "agent.json"
+    try:
+        agents = json.loads(saved.read_text())
+    except (OSError, ValueError):
+        agents = {}
+    agents = agents if isinstance(agents, dict) else {}
+    mine = agents.get(persona)
+    if isinstance(mine, dict) and mine.get("id") and mine.get("voice") == voice:
+        return str(mine["id"])
+    body = {
+        "name": p["name"],
+        "conversation_config": {
+            "agent": {"first_message": p["first"], "language": "ru",
+                      "prompt": {"prompt": (env("CALL_AGENT_PROMPT") if persona == "stella" else "")
+                                 or p["prompt"].format(creator=env("BOT_CREATOR", "Алексей"))}},
+            "tts": {"voice_id": voice, "model_id": "eleven_flash_v2_5"},
+        },
+    }
+    resp = await http.post(f"{API}/convai/agents/create", json=body, headers={"xi-api-key": key})
+    if resp.status_code == 400 and "voice_not_found" in resp.text:
+        log.warning("звонки: голоса %s нет в аккаунте ElevenLabs — беру стандартный голос", voice)
+        body["conversation_config"]["tts"]["voice_id"] = FALLBACK_MARK if persona == "mark" else FALLBACK_VOICE
+        resp = await http.post(f"{API}/convai/agents/create", json=body, headers={"xi-api-key": key})
+    if resp.status_code not in (200, 201):
+        raise RuntimeError(f"ElevenLabs не создал агента ({resp.status_code}): {resp.text[:200]}")
+    agent = str(resp.json().get("agent_id") or "")
+    if not agent:
+        raise RuntimeError("ElevenLabs не вернул agent_id")
+    agents = {k: v for k, v in agents.items() if k in PERSONAS}
+    agents[persona] = {"id": agent, "voice": voice}
+    saved.write_text(json.dumps(agents))
+    log.warning("звонки: создан голосовой агент ElevenLabs %s (%s)", agent, persona)
+    return agent
+
+
+async def signed_url(http: httpx.AsyncClient, key: str, agent_id: str) -> str:
+    resp = await http.get(f"{API}/convai/conversation/get-signed-url", params={"agent_id": agent_id},
+                          headers={"xi-api-key": key})
+    if resp.status_code != 200:
+        raise RuntimeError(f"ElevenLabs не дал ссылку на разговор ({resp.status_code}): {resp.text[:200]}")
+    return str(resp.json()["signed_url"])
+
+
+class Audio:
+
+    async def record(self, rate: int) -> asyncio.subprocess.Process:
+        return await asyncio.create_subprocess_exec(
+            "parec", "--device=call_out.monitor", "--format=s16le", f"--rate={rate}", "--channels=1",
+            "--latency-msec=40", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+
+    async def play(self, rate: int) -> asyncio.subprocess.Process:
+        return await asyncio.create_subprocess_exec(
+            "pacat", "--playback", "--device=agent_out", "--format=s16le", f"--rate={rate}", "--channels=1",
+            "--latency-msec=40", stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+
+
+def _kill(proc: Any) -> None:
+    if proc is not None and proc.returncode is None:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+
+
+def _rate(fmt: str, default: int = 16000) -> int:
+    m = re.search(r"pcm_(\d+)", fmt or "")
+    return int(m.group(1)) if m else default
+
+
+def _peak(chunk: bytes) -> int:
+    import array
+
+    a = array.array("h")
+    a.frombytes(chunk[: len(chunk) - len(chunk) % 2])
+    return max((abs(x) for x in a), default=0)
+
+
+async def bridge(url: str, audio: Any, stop: asyncio.Event, *, max_seconds: float,
+                 connect: Callable[..., Any] | None = None, silence_seconds: float = 45) -> str:
+    if connect is None:
+        import websockets
+
+        connect = websockets.connect
+    rec = player = pump_task = None
+    out_rate = 16000
+    deadline = time.monotonic() + max_seconds
+    stats = {"heard": 0, "said": 0, "last_sound": time.monotonic()}
+    async with connect(url, max_size=None) as ws:
+        await ws.send(json.dumps({"type": "conversation_initiation_client_data"}))
+
+        async def pump(proc: Any) -> None:
+            while True:
+                chunk = await proc.stdout.readexactly(CHUNK)
+                if _peak(chunk) > 500:
+                    stats["heard"] += 1
+                    stats["last_sound"] = time.monotonic()
+                await ws.send(json.dumps({"user_audio_chunk": base64.b64encode(chunk).decode()}))
+
+        try:
+            while True:
+                if stop.is_set():
+                    return "звонящий положил трубку"
+                if time.monotonic() > deadline:
+                    return "звонок длиннее лимита"
+                if time.monotonic() - stats["last_sound"] > silence_seconds:
+                    return f"тишина {int(silence_seconds)} с (звонящего не слышно)"
+                if pump_task is not None and pump_task.done():
+                    exc = pump_task.exception()
+                    if exc is not None and not isinstance(exc, asyncio.IncompleteReadError):
+                        log.warning("звонки: запись звука оборвалась: %s", exc)
+                    return "оборвался звук"
+                try:
+                    raw = await asyncio.wait_for(ws.recv(), 0.5)
+                except asyncio.TimeoutError:
+                    continue
+                except Exception:
+                    return "агент закончил разговор"
+                try:
+                    msg = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                kind = msg.get("type")
+                if kind == "conversation_initiation_metadata":
+                    meta = msg.get("conversation_initiation_metadata_event") or {}
+                    out_rate = _rate(str(meta.get("agent_output_audio_format") or ""))
+                    in_rate = _rate(str(meta.get("user_input_audio_format") or ""))
+                    rec = await audio.record(in_rate)
+                    pump_task = asyncio.ensure_future(pump(rec))
+                    log.warning("звонки: агент подключился (звук от агента %s, к агенту %s)",
+                                meta.get("agent_output_audio_format"), meta.get("user_input_audio_format"))
+                elif kind == "audio":
+                    data = base64.b64decode((msg.get("audio_event") or {}).get("audio_base_64") or "")
+                    if data:
+                        stats["said"] += 1
+                        stats["last_sound"] = time.monotonic()
+                        if stats["said"] == 1:
+                            log.warning("звонки: агент заговорил — играю его голос в звонок")
+                        if player is None or player.returncode is not None:
+                            player = await audio.play(out_rate)
+                        player.stdin.write(data)
+                        await player.stdin.drain()
+                elif kind == "interruption":
+                    _kill(player)
+                    player = None
+                elif kind == "user_transcript":
+                    said = (msg.get("user_transcription_event") or {}).get("user_transcript")
+                    log.warning("звонки: агент услышал: %s", str(said or "")[:120])
+                elif kind == "agent_response":
+                    said = (msg.get("agent_response_event") or {}).get("agent_response")
+                    log.warning("звонки: агент ответил: %s", str(said or "")[:120])
+                elif kind == "ping":
+                    event = (msg.get("ping_event") or {}).get("event_id")
+                    await ws.send(json.dumps({"type": "pong", "event_id": event}))
+        finally:
+            log.warning("звонки: кусков голоса звонящего %d, кусков голоса агента %d", stats["heard"], stats["said"])
+            if pump_task is not None:
+                pump_task.cancel()
+            _kill(rec)
+            _kill(player)
+
+
+class Phone:
+
+    def __init__(self, page: Any, context: Any = None):
+        self.page = page
+        self.context = context
+
+    def pages(self) -> list[Any]:
+        pages = [p for p in (self.context.pages if self.context is not None else []) if not p.is_closed()]
+        return pages or [self.page]
+
+    async def _find(self, pattern: str) -> tuple[Any, dict[str, Any]] | None:
+        for page in reversed(self.pages()):
+            try:
+                found = await page.evaluate(FIND_BUTTON_JS, pattern)
+            except Exception:
+                continue
+            if found:
+                return page, found
+        return None
+
+    async def find(self, pattern: str) -> dict[str, Any] | None:
+        hit = await self._find(pattern)
+        return hit[1] if hit else None
+
+    async def click(self, pattern: str) -> str | None:
+        hit = await self._find(pattern)
+        if not hit:
+            return None
+        page, found = hit
+        try:
+            await page.bring_to_front()
+        except Exception:
+            pass
+        await page.mouse.click(found["x"], found["y"])
+        return str(found.get("label") or "")
+
+    async def ready(self) -> bool:
+        return bool(await self.page.evaluate(READY_JS))
+
+    async def ringing(self) -> bool:
+        return await self.find(ACCEPT) is not None and await self.find(DECLINE) is not None
+
+    async def in_call(self) -> bool:
+        return await self.find(IN_CALL) is not None
+
+    async def qr_png(self) -> bytes | None:
+        loc = self.page.locator(QR_SELECTOR).first
+        try:
+            if await loc.count() == 0 or not await loc.is_visible():
+                return None
+            return await loc.screenshot(timeout=3000)
+        except Exception:
+            return None
+
+    async def screenshot(self) -> bytes:
+        return await self.pages()[-1].screenshot(timeout=5000)
+
+    async def buttons(self) -> list[str]:
+        out: list[str] = []
+        for page in self.pages():
+            try:
+                out += await page.evaluate("""() => [...document.querySelectorAll('button,[role="button"]')]
+                  .map(e => (e.getAttribute('aria-label') || e.getAttribute('title') || e.innerText || '').trim())
+                  .filter(t => t && t.length < 40).slice(0, 60)""")
+            except Exception:
+                continue
+        return out
+
+
+@dataclass
+class Caller:
+    data_dir: Path
+    key: str = ""
+    audio: Any = field(default_factory=Audio)
+    phone: Phone | None = None
+    state: str = "starting"
+    detail: str = ""
+    enabled: bool = True
+    calls: list[dict[str, Any]] = field(default_factory=list)
+    max_minutes: float = 10
+    max_per_day: int = 30
+    _hinted: float = -1e9
+
+    def __post_init__(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            saved = json.loads((self.data_dir / "state.json").read_text())
+            self.enabled = bool(saved.get("enabled", True))
+        except (OSError, ValueError):
+            pass
+
+    def set_enabled(self, on: bool) -> None:
+        self.enabled = on
+        (self.data_dir / "state.json").write_text(json.dumps({"enabled": on}))
+
+    def today_calls(self) -> int:
+        day = time.strftime("%Y-%m-%d")
+        return sum(1 for c in self.calls if c.get("day") == day)
+
+    def status(self) -> dict[str, Any]:
+        return {"state": self.state, "detail": self.detail, "enabled": self.enabled,
+                "has_key": bool(self.key), "today": self.today_calls(), "recent": self.calls[-10:]}
+
+    async def tick(self) -> None:
+        phone = self.phone
+        if phone is None:
+            return
+        await phone.click(USE_HERE)
+        ringing = await phone.ringing()
+        if not ringing and await phone.find(ACCEPT) is not None and time.monotonic() - self._hinted > 30:
+            self._hinted = time.monotonic()
+            log.warning("звонки: вижу «Принять», но нет «Отклонить» — кнопки: %s", await phone.buttons())
+        if not ringing and not await phone.ready():
+            self._set("need_qr" if await phone.qr_png() else "starting",
+                      "отсканируй QR-код номером Стеллы" if await phone.qr_png() else "WhatsApp Web загружается")
+            return
+        if not ringing:
+            self._set("ready" if self.enabled else "off", "жду звонков" if self.enabled else "звонки выключены")
+            return
+        log.warning("звонки: входящий звонок")
+        if not self.enabled:
+            self.detail = "звонят, но звонки выключены"
+            return
+        if not self.key:
+            self.detail = "звонят, но нет ключа ElevenLabs (ELEVENLABS_API_KEY)"
+            return
+        if self.today_calls() >= self.max_per_day:
+            self.detail = f"звонят, но на сегодня лимит {self.max_per_day} звонков"
+            return
+        await self.handle_call()
+
+    def _set(self, state: str, detail: str) -> None:
+        if state != self.state:
+            log.warning("звонки: состояние — %s (%s)", state, detail)
+        self.state, self.detail = state, detail
+
+    async def handle_call(self) -> None:
+        phone = self.phone
+        assert phone is not None
+        label = await phone.click(ACCEPT)
+        log.warning("звонки: беру трубку (%s)", label)
+        started = time.monotonic()
+        record = {"day": time.strftime("%Y-%m-%d"), "at": time.strftime("%H:%M"), "seconds": 0, "result": ""}
+        self.calls.append(record)
+        self.calls[:] = self.calls[-200:]
+        for _ in range(10):
+            if await phone.in_call():
+                break
+            await asyncio.sleep(0.5)
+        else:
+            log.warning("звонки: после «Принять» не вижу кнопок звонка; кнопки на экране: %s", await phone.buttons())
+            if await phone.find(ACCEPT) is not None:
+                record["result"] = "не получилось взять трубку"
+                return
+            log.warning("звонки: «Принять» пропало — считаю, что звонок идёт (закончу по тишине)")
+        self.state, self.detail = "in_call", "говорю"
+        stop = asyncio.Event()
+
+        async def watch() -> None:
+            misses, seen = 0, False
+            while not stop.is_set():
+                await asyncio.sleep(1)
+                now_in = await phone.in_call()
+                seen = seen or now_in
+                misses = 0 if now_in else misses + 1
+                if seen and misses >= 3:
+                    stop.set()
+
+        watcher = asyncio.ensure_future(watch())
+        try:
+            async with httpx.AsyncClient(timeout=30) as http:
+                persona = call_persona(self.data_dir)
+                log.warning("звонки: отвечает %s", "Марк" if persona == "mark" else "Стелла")
+                agent = await ensure_agent(http, self.key, self.data_dir, persona)
+                url = await signed_url(http, self.key, agent)
+            record["result"] = await bridge(url, self.audio, stop, max_seconds=self.max_minutes * 60)
+        except Exception as exc:
+            log.warning("звонки: агент ElevenLabs не подключился — кладу трубку: %s", exc)
+            record["result"] = f"ошибка: {str(exc)[:150]}"
+            self.detail = record["result"]
+        finally:
+            watcher.cancel()
+            if await phone.in_call():
+                await phone.click(END)
+            record["seconds"] = int(time.monotonic() - started)
+            log.warning("звонки: звонок закончился за %d с — %s", record["seconds"], record["result"])
+
+
+def _run(*cmd: str, check: bool = True) -> None:
+    subprocess.run(list(cmd), check=check, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+
+
+def setup_display_and_sound() -> None:
+    os.environ.setdefault("DISPLAY", ":99")
+    subprocess.Popen(["Xvfb", os.environ["DISPLAY"], "-screen", "0", "1280x900x24", "-nolisten", "tcp"],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _run("pulseaudio", "--start", "--exit-idle-time=-1", "--disallow-exit")
+    for _ in range(20):
+        if subprocess.run(["pactl", "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            break
+        time.sleep(0.5)
+    _run("pactl", "load-module", "module-null-sink", "sink_name=call_out")
+    _run("pactl", "load-module", "module-null-sink", "sink_name=agent_out")
+    _run("pactl", "load-module", "module-remap-source", "master=agent_out.monitor", "source_name=agent_mic")
+    _run("pactl", "set-default-sink", "call_out")
+    _run("pactl", "set-default-source", "agent_mic")
+
+
+def make_app(caller: Caller) -> Any:
+    from fastapi import FastAPI, Header, HTTPException
+
+    app = FastAPI()
+    token = env("WEBHOOK_SECRET")
+
+    def check(x_caller_token: str | None) -> None:
+        if token and x_caller_token != token:
+            raise HTTPException(403)
+
+    def data_url(png: bytes | None) -> str:
+        return "data:image/png;base64," + base64.b64encode(png).decode() if png else ""
+
+    @app.get("/health")
+    async def health() -> dict[str, Any]:
+        return {"ok": True}
+
+    @app.get("/status")
+    async def status(x_caller_token: str | None = Header(None)) -> dict[str, Any]:
+        check(x_caller_token)
+        out = caller.status()
+        if caller.state == "need_qr" and caller.phone is not None:
+            out["qr"] = data_url(await caller.phone.qr_png())
+        return out
+
+    @app.get("/screenshot")
+    async def screenshot(x_caller_token: str | None = Header(None)) -> dict[str, Any]:
+        check(x_caller_token)
+        if caller.phone is None:
+            raise HTTPException(503, "браузер ещё не запущен")
+        return {"png": data_url(await caller.phone.screenshot())}
+
+    @app.post("/enable")
+    async def enable(body: dict[str, Any], x_caller_token: str | None = Header(None)) -> dict[str, Any]:
+        check(x_caller_token)
+        caller.set_enabled(bool(body.get("on")))
+        return caller.status()
+
+    @app.post("/reload")
+    async def reload(x_caller_token: str | None = Header(None)) -> dict[str, Any]:
+        check(x_caller_token)
+        if caller.phone is not None:
+            await caller.phone.page.reload()
+        return caller.status()
+
+    return app
+
+
+async def main() -> None:
+    import uvicorn
+    from playwright.async_api import async_playwright
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    data = Path(env("DATA_DIR", "data")) / "caller"
+    caller = Caller(data, key=env("ELEVENLABS_API_KEY"), max_minutes=float(env("CALL_MAX_MINUTES", "10") or 10),
+                    max_per_day=int(env("CALL_MAX_PER_DAY", "30") or 30))
+    setup_display_and_sound()
+    server = uvicorn.Server(uvicorn.Config(make_app(caller), host="0.0.0.0", port=PORT, log_level="warning"))
+    serve = asyncio.ensure_future(server.serve())
+    async with async_playwright() as pw:
+        ctx = await pw.chromium.launch_persistent_context(
+            str(data / "profile"), headless=False, viewport={"width": 1280, "height": 860}, locale="en-US",
+            args=["--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
+                  "--disable-features=MediaSessionService"],
+            permissions=["microphone", "notifications"])
+        ctx.on("page", lambda p: log.warning("звонки: открылось новое окно браузера %s", p.url))
+        page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+        await page.goto("https://web.whatsapp.com/", wait_until="domcontentloaded", timeout=120000)
+        caller.phone = Phone(page, ctx)
+        log.warning("звонки: WhatsApp Web открыт, жду вход по QR или звонков")
+        while not serve.done():
+            try:
+                await caller.tick()
+            except Exception as exc:
+                log.warning("звонки: ошибка: %s", exc)
+                caller.state, caller.detail = "error", str(exc)[:200]
+            await asyncio.sleep(1)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
