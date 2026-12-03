@@ -7,7 +7,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 
 // вертикально, как видео с телефона; небольшой размер и 15 кадров — сервер рисует без видеокарты
-const W = 360, H = 640, FPS = 15;
+const W = 360, H = 640, FPS = 12;
 // полный адрес: окно звонка бывает пустым (about:blank), относительный путь там не работает
 const MODEL_URL = (typeof location !== "undefined" && /^https?:$/.test(location.protocol) ? location.origin
   : "https://web.whatsapp.com") + "/__stella/stella.vrm";

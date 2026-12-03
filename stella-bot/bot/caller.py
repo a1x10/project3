@@ -590,7 +590,7 @@ def _sinks() -> str:
 def setup_display_and_sound() -> None:
     os.environ.setdefault("DISPLAY", ":99")
     _clean_leftovers(os.environ["DISPLAY"])
-    subprocess.Popen(["Xvfb", os.environ["DISPLAY"], "-screen", "0", "1280x900x24", "-nolisten", "tcp"],
+    subprocess.Popen(["Xvfb", os.environ["DISPLAY"], "-screen", "0", "960x720x24", "-nolisten", "tcp"],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     _run("pulseaudio", "--start", "--exit-idle-time=-1", "--disallow-exit", check=False)
     for _ in range(40):
@@ -721,12 +721,16 @@ async def main() -> None:
             except OSError:
                 pass
         ctx = await pw.chromium.launch_persistent_context(
-            str(data / "profile"), headless=False, viewport={"width": 1280, "height": 860}, locale="en-US",
+            str(data / "profile"), headless=False, viewport={"width": 960, "height": 680}, locale="en-US",
             bypass_csp=True,  # скрипт комнаты грузит модель Стеллы — CSP WhatsApp бы не дал
             args=["--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
                   "--disable-features=MediaSessionService", "--disable-background-timer-throttling",
                   "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
-                  "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+                  "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",
+                  # окно WhatsApp рисуем простым программным способом, а не через эмуляцию видеокарты:
+                  # без видеокарты это главный расход процессора; WebGL комнаты при этом работает
+                  "--disable-gpu-compositing", "--disable-smooth-scrolling", "--disable-features=CalculateNativeWinOcclusion",
+                  "--force-device-scale-factor=1"],
             permissions=["microphone", "camera", "notifications"])
         caller.ctx = ctx
         caller.room_ready = await install_room(ctx, data)
