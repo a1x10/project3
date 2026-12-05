@@ -898,6 +898,10 @@ def build_router(get_brain: Callable[[Request], "Brain"]) -> APIRouter:
     async def calls_screenshot(request: Request, _: str = Depends(require_session)) -> dict[str, Any]:
         return await _caller(request, "GET", "/screenshot")
 
+    @router.get("/calls/last_dial")
+    async def calls_last_dial(request: Request, _: str = Depends(require_session)) -> dict[str, Any]:
+        return await _caller(request, "GET", "/last_dial")
+
     @router.post("/calls/reload")
     async def calls_reload(request: Request, _: str = Depends(require_session)) -> dict[str, Any]:
         return await _caller(request, "POST", "/reload")

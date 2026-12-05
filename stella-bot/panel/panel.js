@@ -1380,7 +1380,13 @@
       }));
       const reload = h("button", { type: "button", class: "btn ghost", text: "Перезагрузить WhatsApp" });
       reload.addEventListener("click", () => busy(reload, async () => { await api("POST", "/calls/reload?line=prankline"); toast("Перезагружаю"); await loadPrankLine(); }));
-      kids.push(h("div", { class: "btn-row" }, [look, reload]));
+      const dial = h("button", { type: "button", class: "btn ghost", text: "Скриншот последнего набора" });
+      dial.addEventListener("click", () => busy(dial, async () => {
+        const s = await api("GET", "/calls/last_dial?line=prankline");
+        if (!(typeof s.png === "string" && s.png.startsWith("data:image/"))) { toast("Набора ещё не было"); return; }
+        await loadPrankLine(s.png);
+      }));
+      kids.push(h("div", { class: "btn-row" }, [look, dial, reload]));
       if (shot) kids.push(h("img", { src: shot, alt: "Что сейчас в браузере пранк-линии", class: "calls-shot" }));
     }
     setKids(box, ...kids);

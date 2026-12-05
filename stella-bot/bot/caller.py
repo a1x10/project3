@@ -362,6 +362,21 @@ class Phone:
                 log.warning("звонки: окно %d не снять: %s", i, exc)
         log.warning("звонки: кнопки в окнах: %s", (await self.buttons())[:80])
 
+    async def press(self, labels: list[str]) -> str | None:
+        """Нажать кнопку «по-настоящему» — через сам элемент (Playwright сам доскроллит и дождётся),
+        а не по координатам: поверх кнопки бывает прозрачный слой, который съедает клик."""
+        for page in reversed(self.pages()):
+            for label in labels:
+                for sel in (f'[aria-label="{label}"]', f'[title="{label}"]', f'button:has-text("{label}")'):
+                    loc = page.locator(sel).first
+                    try:
+                        if await loc.count() and await loc.is_visible():
+                            await loc.click(timeout=4000)
+                            return label
+                    except Exception:
+                        continue
+        return None
+
     async def spots(self) -> list[tuple[int, str, int, int]]:
         """Все видимые кнопки: (окно, подпись, x, y) — чтобы найти ту, что появилась после клика."""
         out: list[tuple[int, str, int, int]] = []
@@ -558,8 +573,19 @@ class Caller:
             log.warning("пранк: не нашла кнопку звонка; кнопки: %s", (await phone.buttons())[:60])
             return "не нашла кнопку звонка в чате"
         before = set(await phone.spots())
-        await phone.click(VOICE_CALL)
+        text_before = await page.evaluate("() => document.body.innerText || ''")
+        pressed = await phone.press(["Аудиозвонок", "Голосовой звонок", "Voice call", "Audio call", "Позвонить"])
+        if not pressed:
+            await phone.click(VOICE_CALL)
         await asyncio.sleep(1.5)
+        for _ in range(8):  # окно звонка может открыться не сразу
+            if len(phone.pages()) > 1 or await phone.in_call():
+                break
+            await asyncio.sleep(0.5)
+        text_after = await page.evaluate("() => document.body.innerText || ''")
+        new_text = [ln for ln in text_after.splitlines() if ln.strip() and ln not in text_before.splitlines()]
+        log.warning("пранк: нажала «%s»; окон %d; новый текст на экране: %s", pressed or "по координатам",
+                    len(phone.pages()), new_text[:10])
         # новый WhatsApp Web: по «Аудиозвонок» открывается окошко с кнопкой «Позвонить» — жмём именно НОВУЮ кнопку
         # (повторный клик по «Аудиозвонок» закрывал окошко, и звонок не начинался)
         fresh = [sp for sp in await phone.spots() if sp not in before]
@@ -573,6 +599,8 @@ class Caller:
         log.warning("пранк: после набора — окон %d, кнопки: %s", len(phone.pages()), (await phone.buttons())[:60])
         try:
             await phone.pages()[-1].screenshot(path=str(self.data_dir / "prank_dial.png"), timeout=5000)
+            if len(phone.pages()) > 1:
+                await phone.pages()[0].screenshot(path=str(self.data_dir / "prank_dial_main.png"), timeout=5000)
         except Exception:
             pass
         for _ in range(28):  # ждём ответа до минуты (каждая проверка ~2 с); раньше времени не бросаем
@@ -925,6 +953,12 @@ def make_app(caller: Caller) -> Any:
         if caller.phone is None:
             raise HTTPException(503, "браузер ещё не запущен")
         return {"png": data_url(await caller.phone.screenshot())}
+
+    @app.get("/last_dial")
+    async def last_dial(x_caller_token: str | None = Header(None)) -> dict[str, Any]:
+        check(x_caller_token)
+        shot = caller.data_dir / "prank_dial.png"
+        return {"png": data_url(shot.read_bytes()) if shot.exists() else ""}
 
     @app.post("/enable")
     async def enable(body: dict[str, Any], x_caller_token: str | None = Header(None)) -> dict[str, Any]:
