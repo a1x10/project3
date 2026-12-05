@@ -266,6 +266,8 @@ EDITABLE: list[dict[str, Any]] = [
      "hint": "по умолчанию OowtKaZH9N7iuGbsd00l; меняется и в голосовых, и в звонках (после перезапуска службы звонков)"},
     {"key": "elevenlabs_voice_mark", "label": "Голос Марка (ElevenLabs voice id)", "type": "text", "max_len": 60,
      "hint": "по умолчанию g1G73EpCIdK4HUyDiLYF — Egor, молодой и энергичный"},
+    {"key": "prank_gap_minutes", "label": "Пауза между пранк-звонками, минут", "type": "number", "min": 0, "max": 1440,
+     "hint": "0 — без ограничения (пранк запускает только владелец)"},
     {"key": "circles_enabled", "label": "Записывает кружки (видеосообщения) из своей комнаты", "type": "bool",
      "hint": "нужен ключ ElevenLabs и модель Стеллы (.vrm — пришли ей в личку)"},
     {"key": "circles_per_day", "label": "Кружков в один чат за день", "type": "number", "min": 0, "max": 100,

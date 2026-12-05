@@ -51,7 +51,6 @@ log = logging.getLogger("stella.brain")
 
 # «пранк 77011234567» ответом на своё голосовое — служба звонков звонит и включает запись (только владелец)
 PRANK_RE = re.compile(r"^\s*(?:стелла[\s,]+)?пранк\s+(\+?[\d][\d\s()-]{8,20})\s*$", re.IGNORECASE)
-PRANK_GAP = 5 * 60  # не чаще раза в 5 минут
 
 # off / rare / normal / chatty: (шанс вписаться, пауза между попытками, сколько новых сообщений нужно)
 CHIME = {
@@ -687,9 +686,10 @@ class Brain:
             return await say("ответь этой командой на голосовое или аудиофайл, которое надо включить в звонке")
         if not self.s.calls_enabled:
             return await say("служба звонков выключена — включи её (COMPOSE_PROFILES=panel,calls)")
+        gap = float(getattr(self.s, "prank_gap_minutes", 0) or 0) * 60  # 0 — без ограничения
         last = await self.db.kv_get("prank:last")
-        if last and time.time() - last[1] < PRANK_GAP:
-            return await say(f"не так часто 😄 следующий пранк — через {int((PRANK_GAP - (time.time() - last[1])) // 60) + 1} мин")
+        if gap and last and time.time() - last[1] < gap:
+            return await say(f"не так часто 😄 следующий пранк — через {int((gap - (time.time() - last[1])) // 60) + 1} мин")
         key = {"id": inc.quoted_id, "remoteJid": inc.chat_jid, "fromMe": self.outbox.is_ours(inc.quoted_id)}
         try:
             data = await self.evo.media_base64(key, inc.quoted_message)

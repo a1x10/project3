@@ -19,6 +19,7 @@ def voice_reply(text: str, sender: str = OWNER_JID):
 
 async def test_owner_queues_prank(brain):
     brain.s.calls_enabled = True
+    brain.s.prank_gap_minutes = 5
     brain.evo.media = b"OggS-voice"
     await brain.handle_payload(voice_reply("пранк +7 701 123 45 67"))
     await settle(brain)
@@ -118,3 +119,13 @@ async def test_run_prank_dials_plays_and_hangs_up(page, tmp_path, monkeypatch): 
     assert result == "запись проиграна целиком"
     assert await page.evaluate("!!window.hung")  # положила трубку после записи
     assert len(c.audio.players[0].written) == caller.PRANK_RATE * 2  # вся запись ушла в «микрофон»
+
+
+async def test_no_gap_by_default(brain):
+    brain.s.calls_enabled = True
+    brain.evo.media = b"OggS-voice"
+    for _ in range(2):
+        await brain.handle_payload(voice_reply("пранк 77011234567"))
+        await settle(brain)
+    assert not any("не так часто" in (m.get("text") or "") for m in brain.evo.sent)
+    assert sum("звоню" in (m.get("text") or "") for m in brain.evo.sent) == 2
