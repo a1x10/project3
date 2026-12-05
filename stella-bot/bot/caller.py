@@ -45,6 +45,13 @@ VOICE_CALL = (r"^(voice call|audio call|call|start voice call|аудиозвон
 TIMER_JS = """() => [...document.querySelectorAll('span,div')].filter(e => e.children.length === 0
   && /^\\d{1,2}:\\d{2}$/.test((e.innerText || '').trim()) && e.getBoundingClientRect().width > 0)
   .map(e => (e.innerText || '').trim())"""
+CALL_CONFIRM = (r"^(позвонить|call|call now|start call|начать звонок|начать аудиозвонок|голосовой звонок|"
+                r"аудиозвонок|voice call|audio call|звонок|voice|голосовой)$")
+SPOTS_JS = """() => [...document.querySelectorAll('button,[role="button"],[aria-label],[title]')].map(el => {
+  const r = el.getBoundingClientRect();
+  const t = (el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText || '').trim();
+  return r.width > 0 && r.height > 0 && t && t.length < 40 ? [t, Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)] : null;
+}).filter(Boolean)"""
 # у видеозвонка в WhatsApp Web камера может быть выключена при ответе — включаем
 CAMERA_ON = (r"^(turn on camera|turn camera on|start video|start camera|camera on|video on|switch on camera|"
              r"включить камеру|включить видео|камера выключена|видео выключено)$")
@@ -355,6 +362,21 @@ class Phone:
                 log.warning("звонки: окно %d не снять: %s", i, exc)
         log.warning("звонки: кнопки в окнах: %s", (await self.buttons())[:80])
 
+    async def spots(self) -> list[tuple[int, str, int, int]]:
+        """Все видимые кнопки: (окно, подпись, x, y) — чтобы найти ту, что появилась после клика."""
+        out: list[tuple[int, str, int, int]] = []
+        for i, page in enumerate(self.pages()):
+            try:
+                out += [(i, t, x, y) for t, x, y in await page.evaluate(SPOTS_JS)]
+            except Exception:
+                continue
+        return out
+
+    async def click_spot(self, spot: tuple[int, str, int, int]) -> None:
+        pages = self.pages()
+        page = pages[spot[0]] if spot[0] < len(pages) else pages[-1]
+        await page.mouse.click(spot[2], spot[3])
+
     async def _timers(self) -> set[str]:
         out: set[str] = set()
         for i, page in enumerate(self.pages()):
@@ -531,9 +553,17 @@ class Caller:
         else:
             log.warning("пранк: не нашла кнопку звонка; кнопки: %s", (await phone.buttons())[:60])
             return "не нашла кнопку звонка в чате"
+        before = set(await phone.spots())
         await phone.click(VOICE_CALL)
         await asyncio.sleep(1.5)
-        await phone.click(r"^(voice call|voice|audio|голосовой|аудиозвонок|голосовой звонок)$")  # если открылось меню
+        # новый WhatsApp Web: по «Аудиозвонок» открывается окошко с кнопкой «Позвонить» — жмём именно НОВУЮ кнопку
+        # (повторный клик по «Аудиозвонок» закрывал окошко, и звонок не начинался)
+        fresh = [sp for sp in await phone.spots() if sp not in before]
+        log.warning("пранк: после «Аудиозвонок» появились кнопки: %s", [sp[1] for sp in fresh][:30])
+        confirm = next((sp for sp in fresh if re.search(CALL_CONFIRM, sp[1], re.I)), None)
+        if confirm:
+            await phone.click_spot(confirm)
+            log.warning("пранк: нажала «%s»", confirm[1])
         log.warning("пранк: звоню %s…", number[:4] + "…")
         await asyncio.sleep(2)
         log.warning("пранк: после набора — окон %d, кнопки: %s", len(phone.pages()), (await phone.buttons())[:60])

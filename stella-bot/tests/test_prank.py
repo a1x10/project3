@@ -129,3 +129,28 @@ async def test_no_gap_by_default(brain):
         await settle(brain)
     assert not any("не так часто" in (m.get("text") or "") for m in brain.evo.sent)
     assert sum("звоню" in (m.get("text") or "") for m in brain.evo.sent) == 2
+
+
+FAKE_CHAT_POPOVER = FAKE_CHAT.replace(
+    '<div role="button" aria-label="Voice call" onclick="call()">📞</div>',
+    '<div role="button" aria-label="Аудиозвонок" onclick="toggle()">📞</div><div id="pop"></div>').replace(
+    "function call() {", """function toggle() {  // как новый WhatsApp: окошко с «Позвонить»; повторный клик его закрывает
+  const p = document.getElementById('pop');
+  p.innerHTML = p.innerHTML ? '' : '<button aria-label="Позвонить" onclick="call()">Позвонить</button>';
+}
+function call() { document.getElementById('pop').innerHTML = '';""")
+
+
+async def test_run_prank_with_call_popover(page, tmp_path, monkeypatch):  # noqa: F811
+    async def serve(route):
+        await route.fulfill(body=FAKE_CHAT_POPOVER, content_type="text/html; charset=utf-8")
+
+    await page.ctx.route("https://web.whatsapp.com/**", serve)
+    c = caller.Caller(Path(tmp_path), key="k")
+    c.phone = caller.Phone(page, page.ctx)
+    c.audio = FakeAudio()
+    monkeypatch.setattr(caller, "decode_audio", lambda p: b"\x01\x00" * caller.PRANK_RATE)
+    audio = Path(tmp_path) / "p.bin"
+    audio.write_bytes(b"x")
+    assert await c.run_prank("77011234567", audio) == "запись проиграна целиком"
+    assert await page.evaluate("!!window.hung")
