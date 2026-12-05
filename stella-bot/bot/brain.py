@@ -317,6 +317,7 @@ class Brain:
         self._background.append(asyncio.create_task(self._initiative_loop()))
         self._background.append(asyncio.create_task(reminder_loop(self)))
         self._background.append(asyncio.create_task(self._model_off_loop()))
+        self._background.append(asyncio.create_task(self._prank_results_loop()))
         if self.admin.enabled() and self.s.tunnel_metrics_url:
             self._background.append(asyncio.create_task(self._tunnel_loop()))
 
@@ -669,6 +670,43 @@ class Brain:
             self._decision(inc, "возможно, ей — модель решит, ответить ли")
         self.runners.setdefault(inc.chat_jid, ChatRunner(self, inc.chat_jid)).feed(inc, level)
 
+    async def _prank_results_loop(self) -> None:
+        while True:
+            await asyncio.sleep(5)
+            try:
+                await self.deliver_prank_results()
+            except Exception:
+                log.exception("пранк: не смогла отправить итог")
+
+    async def deliver_prank_results(self) -> int:
+        """Итоги пранков от служб звонков (data/<линия>/prank/results) — владельцу в личку: текст и запись."""
+        import json as _json
+        from pathlib import Path
+
+        from .casino import CasinoResult
+        from .media import MediaFile
+
+        sent = 0
+        for meta in sorted(Path(self.s.data_dir).glob("*/prank/results/*.json")):
+            try:
+                info = _json.loads(meta.read_text())
+            except (OSError, ValueError):
+                meta.unlink(missing_ok=True)
+                continue
+            voice = meta.with_name(str(info.get("voice") or "")) if info.get("voice") else None
+            chat = await self.db.get_chat(int(info["chat_id"])) if info.get("chat_id") else None
+            if chat is not None:
+                text = str(info.get("result") or "пранк закончился")
+                await self.outbox.send_result(chat, CasinoResult([f"📞 {text}" + (" — вот запись 👇" if voice and voice.exists() else "")]))
+                if voice is not None and voice.exists():
+                    await self.outbox.send_media(chat, MediaFile("audio", voice.read_bytes(), "audio/ogg; codecs=opus",
+                                                                 "prank.ogg"), "запись пранка")
+                sent += 1
+            meta.unlink(missing_ok=True)
+            if voice is not None:
+                voice.unlink(missing_ok=True)
+        return sent
+
     @staticmethod
     async def _line_alive(url: str) -> bool:
         import httpx
@@ -715,7 +753,7 @@ class Brain:
         name = f"prank_{int(time.time())}.bin"
         (folder / name).write_bytes(data)
         tmp = folder / "job.json.tmp"
-        tmp.write_text(_json.dumps({"number": number, "audio": name}))
+        tmp.write_text(_json.dumps({"number": number, "audio": name, "chat_id": chat["id"]}))
         tmp.replace(folder / "job.json")
         await self.db.kv_set("prank:last", number[-4:], time.time())
         log.warning("пранк поставлен в очередь (номер …%s)", number[-4:])

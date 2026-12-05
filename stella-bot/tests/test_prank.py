@@ -75,7 +75,7 @@ async def test_prank_tick_runs_job(tmp_path, monkeypatch):
     c.phone = P()
     seen = []
 
-    async def fake_run(number, audio):
+    async def fake_run(number, audio, **kw):
         seen.append((number, audio.name))
         return "запись проиграна целиком"
 
@@ -201,10 +201,53 @@ async def test_prank_line_ignores_incoming_and_runs_jobs(page, tmp_path, monkeyp
     (folder / "job.json").write_text(json.dumps({"number": "77011234567", "audio": "p.bin"}))
     done = []
 
-    async def fake_run(number, audio):
+    async def fake_run(number, audio, **kw):
         done.append(number)
         return "запись проиграна целиком"
 
     monkeypatch.setattr(c, "run_prank", fake_run)
     await c.tick()
     assert done == ["77011234567"]
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="нет ффмпег")
+def test_mix_to_voice():
+    prank = b"\x10\x00" * caller.PRANK_RATE  # 1 с
+    heard = b"\x20\x00" * (caller.PRANK_RATE * 2)  # 2 с — друг говорил и после записи
+    ogg = caller.mix_to_voice(prank, heard)
+    assert ogg.startswith(b"OggS")
+
+
+async def test_run_prank_records_friend(page, tmp_path, monkeypatch):  # noqa: F811
+    async def serve(route):
+        await route.fulfill(body=FAKE_CHAT, content_type="text/html")
+
+    await page.ctx.route("https://web.whatsapp.com/**", serve)
+    c = caller.Caller(Path(tmp_path), key="k")
+    c.phone = caller.Phone(page, page.ctx)
+    c.audio = FakeAudio()
+    monkeypatch.setattr(caller, "decode_audio", lambda p: b"\x01\x00" * (caller.PRANK_RATE // 2))
+    monkeypatch.setattr(caller, "PRANK_REACTION", 1)
+    monkeypatch.setattr(caller, "mix_to_voice", lambda a, b: b"OggS" + b"x" * len(b))
+    audio = Path(tmp_path) / "p.bin"
+    audio.write_bytes(b"x")
+    out = Path(tmp_path) / "rec.ogg"
+    assert await c.run_prank("77011234567", audio, record_to=out) == "запись проиграна целиком"
+    assert out.read_bytes().startswith(b"OggS") and len(out.read_bytes()) > 4  # голос друга записан
+
+
+async def test_bot_sends_prank_result_and_recording(brain):
+    import json as _json
+
+    await brain.handle_payload(upsert("привет", chat=OWNER_JID, sender=OWNER_JID))
+    await settle(brain)
+    chat = await brain.db.get_chat_by_jid(brain.s.evolution_instance, OWNER_JID)
+    results = Path(brain.s.data_dir) / "prankline" / "prank" / "results"
+    results.mkdir(parents=True)
+    (results / "1.ogg").write_bytes(b"OggS-recording")
+    (results / "1.json").write_text(_json.dumps({"chat_id": chat["id"], "result": "пранк: запись проиграна целиком",
+                                                 "voice": "1.ogg"}))
+    assert await brain.deliver_prank_results() == 1
+    assert any("запись проиграна целиком" in (m.get("text") or "") for m in brain.evo.sent)
+    assert [m for m in brain.evo.sent if m["type"] == "voice"]
+    assert not list(results.iterdir())  # отправленное — удалено

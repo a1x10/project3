@@ -538,7 +538,7 @@ class Caller:
             return None
         return data, audio
 
-    async def run_prank(self, number: str, audio: Path) -> str:
+    async def run_prank(self, number: str, audio: Path, record_to: Path | None = None) -> str:
         """Набрать номер в WhatsApp Web, дождаться ответа, проиграть запись в звонок, положить трубку."""
         phone = self.phone
         assert phone is not None
@@ -583,20 +583,44 @@ class Caller:
             await phone.click(END) or await phone.click(r"^(cancel|cancel call|отмена|отменить|отменить звонок)$")
             return "не ответили за минуту"
         log.warning("пранк: ответили — включаю запись (%.0f с)", seconds)
+        heard = bytearray()  # голос друга (что идёт из звонка) — для записи владельцу
+        rec = await self.audio.record(PRANK_RATE) if record_to is not None else None
+
+        async def listen() -> None:
+            while rec is not None:
+                chunk = await rec.stdout.read(PRANK_RATE // 5)
+                if not chunk:
+                    return
+                heard.extend(chunk)
+
+        listener = asyncio.ensure_future(listen())
         player = await self.audio.play(PRANK_RATE)
+        result = "запись проиграна целиком"
         try:
             player.stdin.write(pcm)
             await player.stdin.drain()
             waited = 0.0
-            while waited < seconds + 1.5:
+            while waited < seconds + PRANK_REACTION:  # после записи — ещё послушать реакцию
                 await asyncio.sleep(0.5)
                 waited += 0.5
                 if not await phone.in_call():
-                    return "друг положил трубку раньше конца записи 😄"
+                    result = ("друг положил трубку раньше конца записи 😄" if waited < seconds
+                              else "запись проиграна, друг положил трубку")
+                    break
         finally:
             _kill(player)
-        await phone.click(END)
-        return "запись проиграна целиком"
+            listener.cancel()
+            _kill(rec)
+        if await phone.in_call():
+            await phone.click(END)
+        if record_to is not None and heard:
+            try:
+                ogg = await asyncio.to_thread(mix_to_voice, pcm, bytes(heard))
+                record_to.write_bytes(ogg)
+                log.warning("пранк: запись разговора готова (%d КБ)", len(ogg) // 1024)
+            except Exception as exc:
+                log.warning("пранк: запись разговора не собралась: %s", exc)
+        return result
 
     async def prank_tick(self) -> bool:
         found = self.prank_job()
@@ -608,14 +632,22 @@ class Caller:
         self.calls.append(record)
         started = time.monotonic()
         self._set("in_call", "пранк-звонок")
+        results = self.data_dir / "prank" / "results"
+        results.mkdir(parents=True, exist_ok=True)
+        stamp = str(int(time.time() * 1000))
+        voice = results / f"{stamp}.ogg"
         try:
-            record["result"] = "пранк: " + await self.run_prank(str(data["number"]), audio)
+            record["result"] = "пранк: " + await self.run_prank(str(data["number"]), audio, record_to=voice)
         except Exception as exc:
             log.warning("пранк не получился: %s", exc)
             record["result"] = f"пранк: ошибка {str(exc)[:120]}"
         finally:
             record["seconds"] = int(time.monotonic() - started)
             audio.unlink(missing_ok=True)
+            # итог (и запись, если есть) — боту: он пришлёт владельцу в личку
+            (results / f"{stamp}.json").write_text(json.dumps({
+                "chat_id": data.get("chat_id"), "result": record["result"],
+                "voice": voice.name if voice.exists() else ""}, ensure_ascii=False))
             if self.phone is not None:
                 try:
                     await self.phone.page.goto("https://web.whatsapp.com/", wait_until="domcontentloaded")
@@ -727,6 +759,26 @@ class Caller:
 
 PRANK_RATE = 48000
 PRANK_MAX_SECONDS = 120
+PRANK_REACTION = 15  # секунд после записи — слушаем реакцию друга
+
+
+def mix_to_voice(prank: bytes, heard: bytes) -> bytes:
+    """Пранк + голос друга (оба PCM 16 бит моно 48 кГц, с начала разговора) -> голосовое OGG/Opus."""
+    import numpy as np
+
+    a = np.frombuffer(prank[: len(prank) - len(prank) % 2], dtype=np.int16).astype(np.int32)
+    b = np.frombuffer(heard[: len(heard) - len(heard) % 2], dtype=np.int16).astype(np.int32)
+    n = max(len(a), len(b))
+    mix = np.zeros(n, dtype=np.int32)
+    mix[: len(a)] += a
+    mix[: len(b)] += b
+    mix = np.clip(mix, -32768, 32767).astype(np.int16).tobytes()
+    res = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "s16le", "-ar",
+                          str(PRANK_RATE), "-ac", "1", "-i", "pipe:0", "-c:a", "libopus", "-b:a", "32k",
+                          "-application", "voip", "-f", "ogg", "pipe:1"], input=mix, capture_output=True, timeout=120)
+    if res.returncode != 0 or not res.stdout.startswith(b"OggS"):
+        raise RuntimeError("ffmpeg не собрал голосовое")
+    return res.stdout
 
 
 def decode_audio(path: Path) -> bytes:
