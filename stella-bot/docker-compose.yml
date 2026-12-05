@@ -33,7 +33,7 @@ services:
       retries: 10
 
   evolution:
-    image: evoapicloud/evolution-api:v2.3.7
+    image: evoapicloud/evolution-api:v2.3.8
     restart: unless-stopped
     depends_on:
       postgres:
