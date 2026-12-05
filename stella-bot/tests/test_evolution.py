@@ -113,3 +113,37 @@ async def test_pair_by_number_new_code_after_it_expires():
     await evo.close()
     text = "\n".join(printed)
     assert ok and st["connects"] == 2 and "ABCD-1234" in text and "WXYZ-9876" in text
+
+
+def test_console_qr_matches_original():
+    import io
+
+    from PIL import Image, ImageDraw
+
+    from bot.setup import qr_to_text
+
+    # «QR» из модулей: 21x21, рамка как у шлюза; проверяем, что текст повторяет модули один в один
+    n, box, border = 21, 6, 4
+    cells = [[(x * 7 + y * 3) % 5 < 2 for x in range(n)] for y in range(n)]
+    for oy, ox in ((0, 0), (0, n - 7), (n - 7, 0)):  # три «глазка» 7x7
+        for y in range(7):
+            for x in range(7):
+                cells[oy + y][ox + x] = y in (0, 6) or x in (0, 6) or (2 <= y <= 4 and 2 <= x <= 4)
+    side = (n + border * 2) * box
+    img = Image.new("L", (side, side), 255)
+    d = ImageDraw.Draw(img)
+    for y in range(n):
+        for x in range(n):
+            if cells[y][x]:
+                x0, y0 = (x + border) * box, (y + border) * box
+                d.rectangle([x0, y0, x0 + box - 1, y0 + box - 1], fill=0)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    rows = qr_to_text(buf.getvalue()).split("\n")
+    back = []
+    for r in rows:
+        back.append([ch not in "█▀" for ch in r])
+        back.append([ch not in "█▄" for ch in r])
+    got = [row[4:4 + n] for row in back[4:4 + n]]
+    assert got == cells
+    assert all(not v for v in back[0]) and all(not v for v in back[3])  # светлая рамка 4 модуля
