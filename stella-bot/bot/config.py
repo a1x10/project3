@@ -149,6 +149,9 @@ class Settings:
     # звонки берёт служба caller: тогда Evolution не сбрасывает звонки (по умолчанию — если в COMPOSE_PROFILES есть calls)
     calls_enabled: bool = field(default_factory=lambda: _bool(
         "CALLS_ENABLED", "calls" in os.getenv("COMPOSE_PROFILES", "").replace(" ", "").split(",")))
+    # с какой линии звонят пранки: prankline — второй номер (служба prankline), caller — номер Стеллы
+    prank_line: str = field(default_factory=lambda: _str("PRANK_LINE", "prankline"))
+    prank_caller_url: str = field(default_factory=lambda: _str("PRANK_CALLER_URL", "http://prankline:8090"))
     prank_gap_minutes: float = field(default_factory=lambda: _float("PRANK_GAP_MINUTES", 0))  # пауза между пранками; 0 — нет
     caller_url: str = field(default_factory=lambda: _str("CALLER_URL", "http://caller:8090"))
     # кружки (видеосообщения) Стеллы из её 3D-комнаты: нужен ключ ElevenLabs и модель data/caller/stella.vrm

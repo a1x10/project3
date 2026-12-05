@@ -266,6 +266,8 @@ EDITABLE: list[dict[str, Any]] = [
      "hint": "по умолчанию OowtKaZH9N7iuGbsd00l; меняется и в голосовых, и в звонках (после перезапуска службы звонков)"},
     {"key": "elevenlabs_voice_mark", "label": "Голос Марка (ElevenLabs voice id)", "type": "text", "max_len": 60,
      "hint": "по умолчанию g1G73EpCIdK4HUyDiLYF — Egor, молодой и энергичный"},
+    {"key": "prank_line", "label": "С какого номера звонят пранки", "type": "select", "options": ["prankline", "caller"],
+     "hint": "prankline — второй номер (раздел «Пранк-линия» ниже), caller — номер Стеллы"},
     {"key": "prank_gap_minutes", "label": "Пауза между пранк-звонками, минут", "type": "number", "min": 0, "max": 1440,
      "hint": "0 — без ограничения (пранк запускает только владелец)"},
     {"key": "circles_enabled", "label": "Записывает кружки (видеосообщения) из своей комнаты", "type": "bool",
@@ -868,10 +870,10 @@ def build_router(get_brain: Callable[[Request], "Brain"]) -> APIRouter:
     async def _caller(request: Request, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         brain = get_brain(request)
         headers = {"X-Caller-Token": brain.s.webhook_secret} if brain.s.webhook_secret else {}
+        base = brain.s.prank_caller_url if request.query_params.get("line") == "prankline" else brain.s.caller_url
         try:
             async with httpx.AsyncClient(timeout=20) as http:
-                resp = await http.request(method, f"{brain.s.caller_url.rstrip('/')}{path}", json=body,
-                                          headers=headers)
+                resp = await http.request(method, f"{base.rstrip('/')}{path}", json=body, headers=headers)
         except httpx.HTTPError:
             return {"state": "not_running"}
         if resp.status_code != 200:
@@ -884,6 +886,8 @@ def build_router(get_brain: Callable[[Request], "Brain"]) -> APIRouter:
 
     @router.post("/calls/enable")
     async def calls_enable(request: Request, body: dict[str, Any], _: str = Depends(require_session)) -> dict[str, Any]:
+        if request.query_params.get("line") == "prankline":
+            return await _caller(request, "POST", "/enable", {"on": bool(body.get("on"))})
         log.warning("панель: звонки %s", "включены" if body.get("on") else "выключены")
         brain = get_brain(request)
         brain.s.calls_enabled = bool(body.get("on"))

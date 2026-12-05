@@ -19,6 +19,7 @@ def voice_reply(text: str, sender: str = OWNER_JID):
 
 async def test_owner_queues_prank(brain):
     brain.s.calls_enabled = True
+    brain.s.prank_line = "caller"
     brain.s.prank_gap_minutes = 5
     brain.evo.media = b"OggS-voice"
     await brain.handle_payload(voice_reply("пранк +7 701 123 45 67"))
@@ -123,6 +124,7 @@ async def test_run_prank_dials_plays_and_hangs_up(page, tmp_path, monkeypatch): 
 
 async def test_no_gap_by_default(brain):
     brain.s.calls_enabled = True
+    brain.s.prank_line = "caller"
     brain.evo.media = b"OggS-voice"
     for _ in range(2):
         await brain.handle_payload(voice_reply("пранк 77011234567"))
@@ -154,3 +156,55 @@ async def test_run_prank_with_call_popover(page, tmp_path, monkeypatch):  # noqa
     audio.write_bytes(b"x")
     assert await c.run_prank("77011234567", audio) == "запись проиграна целиком"
     assert await page.evaluate("!!window.hung")
+
+
+async def test_prank_goes_to_second_line(brain, monkeypatch):
+    from bot.brain import Brain
+
+    brain.s.calls_enabled = True
+    brain.s.prank_line = "prankline"
+    brain.evo.media = b"OggS-voice"
+
+    async def alive(url):
+        return False
+
+    monkeypatch.setattr(Brain, "_line_alive", staticmethod(alive))
+    await brain.handle_payload(voice_reply("пранк 77011234567"))
+    await settle(brain)
+    assert any("пранк-линия не запущена" in (m.get("text") or "") for m in brain.evo.sent)
+
+    async def up(url):
+        return True
+
+    monkeypatch.setattr(Brain, "_line_alive", staticmethod(up))
+    await brain.handle_payload(voice_reply("пранк 77011234567"))
+    await settle(brain)
+    job = Path(brain.s.data_dir) / "prankline" / "prank" / "job.json"
+    assert json.loads(job.read_text())["number"] == "77011234567"
+    assert not (Path(brain.s.data_dir) / "caller" / "prank" / "job.json").exists()
+
+
+async def test_prank_line_ignores_incoming_and_runs_jobs(page, tmp_path, monkeypatch):  # noqa: F811
+    from .test_caller import FAKE_WA
+
+    await page.set_content(FAKE_WA)
+    c = caller.Caller(Path(tmp_path), key="k", prank_only=True)
+    c.phone = caller.Phone(page, page.ctx)
+    await page.evaluate("ring()")
+    await c.tick()
+    assert not await page.evaluate("!!window.accepted")  # входящий на пранк-линию — не берёт
+    assert "не беру" in c.detail
+    await page.set_content(FAKE_WA)
+    folder = Path(tmp_path) / "prank"
+    folder.mkdir()
+    (folder / "p.bin").write_bytes(b"x")
+    (folder / "job.json").write_text(json.dumps({"number": "77011234567", "audio": "p.bin"}))
+    done = []
+
+    async def fake_run(number, audio):
+        done.append(number)
+        return "запись проиграна целиком"
+
+    monkeypatch.setattr(c, "run_prank", fake_run)
+    await c.tick()
+    assert done == ["77011234567"]

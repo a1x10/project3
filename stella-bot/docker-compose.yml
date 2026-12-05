@@ -121,6 +121,31 @@ services:
     volumes:
       - ./data:/app/data
 
+  # Пранк-линия: второй номер WhatsApp только для пранк-звонков (входящие не берёт).
+  # Вход — QR в панели (раздел «Пранк-линия»), запускается вместе со звонками (профиль calls).
+  prankline:
+    image: stella-whatsapp-bot:latest
+    pull_policy: never
+    profiles: ["calls"]
+    restart: unless-stopped
+    init: true
+    depends_on:
+      - bot
+    env_file: .env
+    environment:
+      DATA_DIR: /app/data
+      CALLER_LINE: prankline
+    command: ["python", "-m", "bot.caller"]
+    shm_size: "512mb"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    volumes:
+      - ./data:/app/data
+
   # Доступ к панели управления из интернета без своего домена: бесплатный туннель Cloudflare.
   # Запуск: docker compose --profile panel up -d   (или COMPOSE_PROFILES=panel в .env)
   # Адрес: docker compose logs tunnel | grep trycloudflare — бот и сам пришлёт ссылку владельцу в WhatsApp.

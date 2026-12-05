@@ -456,6 +456,7 @@ class Caller:
     calls: list[dict[str, Any]] = field(default_factory=list)
     max_minutes: float = 10
     max_per_day: int = 30
+    prank_only: bool = False  # пранк-линия: входящие не берёт, только звонит с пранками
     _hinted: float = -1e9
     ctx: Any = None
     room_ready: bool = False
@@ -489,6 +490,8 @@ class Caller:
             return
         await phone.click(USE_HERE)  # «WhatsApp открыт в другом окне» — забираем себе
         ringing = await phone.ringing()  # звонок ищем всегда — даже если главный экран не узнали
+        if self.prank_only:
+            return await self.prank_line_tick(ringing)
         if not ringing and await phone.find(ACCEPT) is not None and time.monotonic() - self._hinted > 30:
             self._hinted = time.monotonic()
             log.warning("звонки: вижу «Принять», но нет «Отклонить» — кнопки: %s", await phone.buttons())
@@ -500,7 +503,8 @@ class Caller:
             return
         if not ringing:
             self._set("ready" if self.enabled else "off", "жду звонков" if self.enabled else "звонки выключены")
-            if not self.room_ready and self.ctx is not None and model_path(self.data_dir).exists():
+            if (not self.room_ready and not self.prank_only and self.ctx is not None
+                    and model_path(self.data_dir).exists()):
                 self.room_ready = await install_room(self.ctx, self.data_dir)  # модель прислали — включаем видео
                 if self.room_ready:
                     await phone.page.reload()
@@ -619,6 +623,22 @@ class Caller:
                     pass
         log.warning("звонки: %s", record["result"])
         return True
+
+    async def prank_line_tick(self, ringing: bool) -> None:
+        """Пранк-линия: входящие не берём (пусть звонят и сбрасываются), только задания на пранк."""
+        phone = self.phone
+        assert phone is not None
+        if not ringing and not await phone.ready():
+            qr = await phone.qr_png()
+            self._set("need_qr" if qr else "starting",
+                      "отсканируй QR-код вторым номером (для пранков)" if qr else "WhatsApp Web загружается")
+            return
+        if ringing:
+            self._set("ready", "звонят на пранк-линию — не беру")
+            return
+        if await self.prank_tick():
+            return
+        self._set("ready", "жду пранков")
 
     def _set(self, state: str, detail: str) -> None:
         if state != self.state:
@@ -875,9 +895,10 @@ async def main() -> None:
     from playwright.async_api import async_playwright
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    data = Path(env("DATA_DIR", "data")) / "caller"
+    line = env("CALLER_LINE", "caller")  # caller — Стелла; prankline — второй номер только для пранков
+    data = Path(env("DATA_DIR", "data")) / line
     caller = Caller(data, key=env("ELEVENLABS_API_KEY"), max_minutes=float(env("CALL_MAX_MINUTES", "10") or 10),
-                    max_per_day=int(env("CALL_MAX_PER_DAY", "30") or 30))
+                    max_per_day=int(env("CALL_MAX_PER_DAY", "30") or 30), prank_only=line == "prankline")
     setup_display_and_sound()
     server = uvicorn.Server(uvicorn.Config(make_app(caller), host="0.0.0.0", port=PORT, log_level="warning"))
     serve = asyncio.ensure_future(server.serve())
@@ -900,7 +921,7 @@ async def main() -> None:
                   "--force-device-scale-factor=1"],
             permissions=["microphone", "camera", "notifications"])
         caller.ctx = ctx
-        caller.room_ready = await install_room(ctx, data)
+        caller.room_ready = False if caller.prank_only else await install_room(ctx, data)
         ctx.on("page", lambda p: log.warning("звонки: открылось новое окно браузера %s", p.url))
         page = ctx.pages[0] if ctx.pages else await ctx.new_page()
         await page.goto("https://web.whatsapp.com/", wait_until="domcontentloaded", timeout=120000)

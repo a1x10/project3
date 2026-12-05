@@ -669,6 +669,16 @@ class Brain:
             self._decision(inc, "возможно, ей — модель решит, ответить ли")
         self.runners.setdefault(inc.chat_jid, ChatRunner(self, inc.chat_jid)).feed(inc, level)
 
+    @staticmethod
+    async def _line_alive(url: str) -> bool:
+        import httpx
+
+        try:
+            async with httpx.AsyncClient(timeout=5) as http:
+                return (await http.get(url.rstrip("/") + "/health")).status_code == 200
+        except Exception:
+            return False
+
     async def _queue_prank(self, chat: dict[str, Any], inc: Incoming) -> None:
         """«пранк 7701…» ответом на своё голосовое/аудио: служба звонков звонит и включает запись."""
         import json as _json
@@ -697,7 +707,10 @@ class Brain:
             return await say(f"не смогла скачать запись: {str(exc)[:100]}")
         if not data or len(data) > 20 * 1024 * 1024:
             return await say("запись не скачалась или она больше 20 МБ")
-        folder = Path(self.s.data_dir) / "caller" / "prank"
+        line = "caller" if getattr(self.s, "prank_line", "prankline") == "caller" else "prankline"
+        if line == "prankline" and not await self._line_alive(self.s.prank_caller_url):
+            return await say("пранк-линия не запущена — обнови сервер и войди вторым номером: панель → «Пранк-линия» → QR")
+        folder = Path(self.s.data_dir) / line / "prank"
         folder.mkdir(parents=True, exist_ok=True)
         name = f"prank_{int(time.time())}.bin"
         (folder / name).write_bytes(data)
