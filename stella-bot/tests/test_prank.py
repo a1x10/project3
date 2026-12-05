@@ -1,0 +1,120 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from bot import caller
+
+from .conftest import OWNER, VASYA, settle, upsert
+
+OWNER_JID = f"{OWNER}@s.whatsapp.net"
+
+
+def voice_reply(text: str, sender: str = OWNER_JID):
+    quoted = {"stanzaId": "VOICE1", "participant": sender,
+              "quotedMessage": {"audioMessage": {"seconds": 5, "ptt": True}}}
+    msg = {"extendedTextMessage": {"text": text, "contextInfo": quoted}}
+    return upsert(chat=sender, sender=sender, message=msg, message_type="extendedTextMessage")
+
+
+async def test_owner_queues_prank(brain):
+    brain.s.calls_enabled = True
+    brain.evo.media = b"OggS-voice"
+    await brain.handle_payload(voice_reply("пранк +7 701 123 45 67"))
+    await settle(brain)
+    job = json.loads((Path(brain.s.data_dir) / "caller" / "prank" / "job.json").read_text())
+    assert job["number"] == "77011234567"
+    assert (Path(brain.s.data_dir) / "caller" / "prank" / job["audio"]).read_bytes() == b"OggS-voice"
+    assert any("звоню" in (m.get("text") or "") for m in brain.evo.sent)
+    assert not brain.llm.calls
+    # второй — слишком рано
+    await brain.handle_payload(voice_reply("пранк 77011234567"))
+    await settle(brain)
+    assert any("не так часто" in (m.get("text") or "") for m in brain.evo.sent)
+
+
+async def test_prank_needs_quoted_recording(brain):
+    brain.s.calls_enabled = True
+    await brain.handle_payload(upsert("пранк 77011234567", chat=OWNER_JID, sender=OWNER_JID))
+    await settle(brain)
+    assert any("ответь этой командой" in (m.get("text") or "") for m in brain.evo.sent)
+    assert not (Path(brain.s.data_dir) / "caller" / "prank" / "job.json").exists()
+
+
+async def test_stranger_cannot_prank(brain):
+    brain.s.calls_enabled = True
+    brain.llm.queue = ["чего"]
+    await brain.handle_payload(voice_reply("пранк 77011234567", sender=VASYA))
+    await settle(brain)
+    assert not (Path(brain.s.data_dir) / "caller" / "prank" / "job.json").exists()
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="нет ffmpeg")
+def test_decode_audio(tmp_path):
+    import subprocess
+
+    src = tmp_path / "v.ogg"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=d=1.5", "-c:a", "libopus",
+                    str(src)], check=True)
+    pcm = caller.decode_audio(src)
+    assert abs(len(pcm) / (caller.PRANK_RATE * 2) - 1.5) < 0.1
+
+
+async def test_prank_tick_runs_job(tmp_path, monkeypatch):
+    c = caller.Caller(Path(tmp_path), key="k")
+    folder = Path(tmp_path) / "prank"
+    folder.mkdir()
+    (folder / "p.bin").write_bytes(b"x")
+    (folder / "job.json").write_text(json.dumps({"number": "77011234567", "audio": "p.bin"}))
+
+    class P:
+        page = None
+
+    c.phone = P()
+    seen = []
+
+    async def fake_run(number, audio):
+        seen.append((number, audio.name))
+        return "запись проиграна целиком"
+
+    monkeypatch.setattr(c, "run_prank", fake_run)
+    assert await c.prank_tick()
+    assert seen == [("77011234567", "p.bin")]
+    assert c.calls[-1]["result"] == "пранк: запись проиграна целиком"
+    assert not (folder / "job.json").exists() and not (folder / "p.bin").exists()
+    assert not await c.prank_tick()  # задание одно — второй раз не звонит
+
+
+from .test_caller import FakeAudio, page  # noqa: E402,F401 — браузер из тестов звонков
+
+FAKE_CHAT = """<html><body><div id="pane-side">чаты 12:30</div>
+<div id="chat"><div role="button" aria-label="Voice call" onclick="call()">📞</div></div>
+<div id="call"></div>
+<script>
+function call() {
+  document.getElementById('call').innerHTML = '<span>Ringing…</span><button aria-label="End call" onclick="hang()">x</button>';
+  setTimeout(() => {  // друг взял трубку — пошёл таймер
+    let t = 0; const el = document.createElement('span'); el.id = 'timer';
+    document.getElementById('call').appendChild(el);
+    window.tick = setInterval(() => { t++; el.innerText = '0:' + String(t).padStart(2, '0'); }, 500);
+  }, 1500);
+}
+function hang() { window.hung = true; clearInterval(window.tick); document.getElementById('call').innerHTML = ''; }
+</script></body></html>"""
+
+
+async def test_run_prank_dials_plays_and_hangs_up(page, tmp_path, monkeypatch):  # noqa: F811
+    async def serve(route):
+        await route.fulfill(body=FAKE_CHAT, content_type="text/html")
+
+    await page.ctx.route("https://web.whatsapp.com/**", serve)
+    c = caller.Caller(Path(tmp_path), key="k")
+    c.phone = caller.Phone(page, page.ctx)
+    c.audio = FakeAudio()
+    monkeypatch.setattr(caller, "decode_audio", lambda p: b"\x01\x00" * caller.PRANK_RATE)  # 1 секунда
+    audio = Path(tmp_path) / "p.bin"
+    audio.write_bytes(b"x")
+    result = await c.run_prank("77011234567", audio)
+    assert result == "запись проиграна целиком"
+    assert await page.evaluate("!!window.hung")  # положила трубку после записи
+    assert len(c.audio.players[0].written) == caller.PRANK_RATE * 2  # вся запись ушла в «микрофон»

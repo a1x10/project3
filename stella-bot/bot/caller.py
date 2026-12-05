@@ -39,6 +39,12 @@ END = r"^(end call|hang up|leave call|завершить|завершить зв
 IN_CALL = (r"^(end call|hang up|leave call|завершить|завершить звонок|положить трубку|сбросить|mute|unmute|"
            r"mute microphone|unmute microphone|turn off microphone|turn on microphone|выключить микрофон|"
            r"включить микрофон)$")
+# исходящий звонок: кнопка в шапке чата (иногда сначала меню «Голосовой / Видео»)
+VOICE_CALL = (r"^(voice call|audio call|call|start voice call|аудиозвонок|голосовой звонок|позвонить|звонок|"
+              r"начать аудиозвонок)$")
+TIMER_JS = """() => [...document.querySelectorAll('span,div')].filter(e => e.children.length === 0
+  && /^\\d{1,2}:\\d{2}$/.test((e.innerText || '').trim()) && e.getBoundingClientRect().width > 0)
+  .map(e => (e.innerText || '').trim())"""
 # у видеозвонка в WhatsApp Web камера может быть выключена при ответе — включаем
 CAMERA_ON = (r"^(turn on camera|turn camera on|start video|start camera|camera on|video on|switch on camera|"
              r"включить камеру|включить видео|камера выключена|видео выключено)$")
@@ -349,6 +355,22 @@ class Phone:
                 log.warning("звонки: окно %d не снять: %s", i, exc)
         log.warning("звонки: кнопки в окнах: %s", (await self.buttons())[:80])
 
+    async def _timers(self) -> set[str]:
+        out: set[str] = set()
+        for i, page in enumerate(self.pages()):
+            try:
+                out |= {f"{i}:{t}" for t in await page.evaluate(TIMER_JS)}
+            except Exception:
+                continue
+        return out
+
+    async def connected(self) -> bool:
+        """Исходящий звонок взяли: пошёл таймер разговора — цифры «0:01, 0:02…» меняются каждую секунду
+        (время в списке чатов «12:30» стоит на месте — его не путаем)."""
+        before = await self._timers()
+        await asyncio.sleep(1.2)
+        return bool((await self._timers()) - before)
+
     async def room_sleep(self) -> None:
         for page in self.pages():
             try:
@@ -452,6 +474,8 @@ class Caller:
             self._set("need_qr" if await phone.qr_png() else "starting",
                       "отсканируй QR-код номером Стеллы" if await phone.qr_png() else "WhatsApp Web загружается")
             return
+        if not ringing and self.enabled and await self.prank_tick():
+            return
         if not ringing:
             self._set("ready" if self.enabled else "off", "жду звонков" if self.enabled else "звонки выключены")
             if not self.room_ready and self.ctx is not None and model_path(self.data_dir).exists():
@@ -474,6 +498,93 @@ class Caller:
         if time.monotonic() - self._skipped > 30:
             self._skipped = time.monotonic()
             log.warning("звонки: %s", reason)
+
+    # ---------- пранк: позвонить и включить запись владельца ----------
+    def prank_job(self) -> tuple[dict[str, Any], Path] | None:
+        job = self.data_dir / "prank" / "job.json"
+        try:
+            data = json.loads(job.read_text())
+        except (OSError, ValueError):
+            return None
+        audio = self.data_dir / "prank" / str(data.get("audio") or "")
+        if not data.get("number") or not audio.is_file():
+            job.unlink(missing_ok=True)
+            return None
+        return data, audio
+
+    async def run_prank(self, number: str, audio: Path) -> str:
+        """Набрать номер в WhatsApp Web, дождаться ответа, проиграть запись в звонок, положить трубку."""
+        phone = self.phone
+        assert phone is not None
+        pcm = await asyncio.to_thread(decode_audio, audio)
+        seconds = len(pcm) / (PRANK_RATE * 2)
+        page = phone.page
+        await page.goto(f"https://web.whatsapp.com/send?phone={number}&text=", wait_until="domcontentloaded",
+                        timeout=60000)
+        for _ in range(40):  # чат открылся (или WhatsApp сказал, что номера нет)
+            await asyncio.sleep(1)
+            body = (await page.evaluate("() => document.body.innerText || ''"))[:4000].lower()
+            if "invalid" in body or "недействит" in body or "не зарегистр" in body:
+                return "номера нет в WhatsApp"
+            if await phone.find(VOICE_CALL):
+                break
+        else:
+            log.warning("пранк: не нашла кнопку звонка; кнопки: %s", (await phone.buttons())[:60])
+            return "не нашла кнопку звонка в чате"
+        await phone.click(VOICE_CALL)
+        await asyncio.sleep(1.5)
+        await phone.click(r"^(voice call|voice|audio|голосовой|аудиозвонок|голосовой звонок)$")  # если открылось меню
+        log.warning("пранк: звоню %s…", number[:4] + "…")
+        for _ in range(28):  # ждём, пока ответят (около минуты: каждая проверка ~2 с)
+            await asyncio.sleep(1)
+            if await phone.connected():
+                break
+            if _ > 5 and not await phone.in_call():
+                return "не ответили / сбросили"
+        else:
+            await phone.click(END)
+            return "не ответили за минуту"
+        log.warning("пранк: ответили — включаю запись (%.0f с)", seconds)
+        player = await self.audio.play(PRANK_RATE)
+        try:
+            player.stdin.write(pcm)
+            await player.stdin.drain()
+            waited = 0.0
+            while waited < seconds + 1.5:
+                await asyncio.sleep(0.5)
+                waited += 0.5
+                if not await phone.in_call():
+                    return "друг положил трубку раньше конца записи 😄"
+        finally:
+            _kill(player)
+        await phone.click(END)
+        return "запись проиграна целиком"
+
+    async def prank_tick(self) -> bool:
+        found = self.prank_job()
+        if not found:
+            return False
+        data, audio = found
+        (self.data_dir / "prank" / "job.json").unlink(missing_ok=True)
+        record = {"day": time.strftime("%Y-%m-%d"), "at": time.strftime("%H:%M"), "seconds": 0, "result": ""}
+        self.calls.append(record)
+        started = time.monotonic()
+        self._set("in_call", "пранк-звонок")
+        try:
+            record["result"] = "пранк: " + await self.run_prank(str(data["number"]), audio)
+        except Exception as exc:
+            log.warning("пранк не получился: %s", exc)
+            record["result"] = f"пранк: ошибка {str(exc)[:120]}"
+        finally:
+            record["seconds"] = int(time.monotonic() - started)
+            audio.unlink(missing_ok=True)
+            if self.phone is not None:
+                try:
+                    await self.phone.page.goto("https://web.whatsapp.com/", wait_until="domcontentloaded")
+                except Exception:
+                    pass
+        log.warning("звонки: %s", record["result"])
+        return True
 
     def _set(self, state: str, detail: str) -> None:
         if state != self.state:
@@ -558,6 +669,20 @@ class Caller:
             await phone.room_sleep()  # звонок кончился — комната не рисуется, процессор свободен
             record["seconds"] = int(time.monotonic() - started)
             log.warning("звонки: звонок закончился за %d с — %s", record["seconds"], record["result"])
+
+
+PRANK_RATE = 48000
+PRANK_MAX_SECONDS = 120
+
+
+def decode_audio(path: Path) -> bytes:
+    """Любое аудио (голосовое ogg, mp3, m4a…) -> PCM 16 бит моно 48 кГц, не длиннее 2 минут."""
+    res = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(path),
+                          "-t", str(PRANK_MAX_SECONDS), "-f", "s16le", "-ac", "1", "-ar", str(PRANK_RATE), "pipe:1"],
+                         capture_output=True, timeout=120)
+    if res.returncode != 0 or not res.stdout:
+        raise RuntimeError("запись не читается: " + (res.stderr or b"").decode(errors="replace")[:150])
+    return res.stdout
 
 
 # ---------- запуск на сервере ----------

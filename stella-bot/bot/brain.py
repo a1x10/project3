@@ -9,6 +9,7 @@ import json
 import os
 import logging
 import random
+import re
 import time
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
@@ -47,6 +48,10 @@ from .tools import ToolContext, build_tools
 from .util import jid_digits, mask_phone, norm, normalize_jid, phone_of, utcnow
 
 log = logging.getLogger("stella.brain")
+
+# «пранк 77011234567» ответом на своё голосовое — служба звонков звонит и включает запись (только владелец)
+PRANK_RE = re.compile(r"^\s*(?:стелла[\s,]+)?пранк\s+(\+?[\d][\d\s()-]{8,20})\s*$", re.IGNORECASE)
+PRANK_GAP = 5 * 60  # не чаще раза в 5 минут
 
 # off / rare / normal / chatty: (шанс вписаться, пауза между попытками, сколько новых сообщений нужно)
 CHIME = {
@@ -593,6 +598,11 @@ class Brain:
                     return
             self._decision(inc, "чат на паузе (снять: «стелла вернись»)")
             return
+        if inc.kind == "text" and not chat["is_group"] and PRANK_RE.match(inc.text or ""):
+            if self.s.is_admin(phone_of(sender.jid) or sender.phone):  # пранк-звонок другу — только владелец
+                self._decision(inc, "пранк-звонок")
+                self.spawn(self._queue_prank(chat, inc))
+                return
         if inc.kind == "document" and not chat["is_group"] and self._vrm_name(inc):
             if self.s.is_admin(phone_of(sender.jid) or sender.phone):  # модель Стеллы для видеозвонков — от владельца
                 self._decision(inc, "модель Стеллы для видеозвонков")
@@ -659,6 +669,44 @@ class Brain:
         elif level == CONTINUE:
             self._decision(inc, "возможно, ей — модель решит, ответить ли")
         self.runners.setdefault(inc.chat_jid, ChatRunner(self, inc.chat_jid)).feed(inc, level)
+
+    async def _queue_prank(self, chat: dict[str, Any], inc: Incoming) -> None:
+        """«пранк 7701…» ответом на своё голосовое/аудио: служба звонков звонит и включает запись."""
+        import json as _json
+        from pathlib import Path
+
+        from .casino import CasinoResult
+
+        async def say(text: str) -> None:
+            await self.outbox.send_result(chat, CasinoResult([text]), reply_to=inc)
+
+        number = "".join(ch for ch in PRANK_RE.match(inc.text or "").group(1) if ch.isdigit())
+        if not 10 <= len(number) <= 15:
+            return await say("номер какой-то странный — пиши полностью, с кодом страны: пранк 77011234567")
+        if inc.quoted_kind not in ("audio", "video", "document") or not inc.quoted_id or not inc.quoted_message:
+            return await say("ответь этой командой на голосовое или аудиофайл, которое надо включить в звонке")
+        if not self.s.calls_enabled:
+            return await say("служба звонков выключена — включи её (COMPOSE_PROFILES=panel,calls)")
+        last = await self.db.kv_get("prank:last")
+        if last and time.time() - last[1] < PRANK_GAP:
+            return await say(f"не так часто 😄 следующий пранк — через {int((PRANK_GAP - (time.time() - last[1])) // 60) + 1} мин")
+        key = {"id": inc.quoted_id, "remoteJid": inc.chat_jid, "fromMe": self.outbox.is_ours(inc.quoted_id)}
+        try:
+            data = await self.evo.media_base64(key, inc.quoted_message)
+        except Exception as exc:
+            return await say(f"не смогла скачать запись: {str(exc)[:100]}")
+        if not data or len(data) > 20 * 1024 * 1024:
+            return await say("запись не скачалась или она больше 20 МБ")
+        folder = Path(self.s.data_dir) / "caller" / "prank"
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"prank_{int(time.time())}.bin"
+        (folder / name).write_bytes(data)
+        tmp = folder / "job.json.tmp"
+        tmp.write_text(_json.dumps({"number": number, "audio": name}))
+        tmp.replace(folder / "job.json")
+        await self.db.kv_set("prank:last", number[-4:], time.time())
+        log.warning("пранк поставлен в очередь (номер …%s)", number[-4:])
+        await say("😈 принято. звоню — как только возьмёт трубку, включу запись. итог будет в панели → «Звонки»")
 
     @staticmethod
     def _vrm_name(inc: Incoming) -> str:
