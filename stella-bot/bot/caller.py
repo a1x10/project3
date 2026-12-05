@@ -34,7 +34,7 @@ API = "https://api.elevenlabs.io/v1"
 PORT = 8090
 ACCEPT = (r"^(accept|answer|accept call|answer call|join|join call|принять|ответить|принять звонок|"
           r"ответить на звонок|присоединиться|войти в звонок)$")
-END = r"^(end call|hang up|leave call|завершить|завершить звонок|положить трубку|сбросить)$"
+END = r"^(end call|hang up|leave call|cancel call|завершить|завершить звонок|положить трубку|сбросить|отменить звонок)$"
 # признак идущего звонка: кнопка «завершить» или микрофон
 IN_CALL = (r"^(end call|hang up|leave call|завершить|завершить звонок|положить трубку|сбросить|mute|unmute|"
            r"mute microphone|unmute microphone|turn off microphone|turn on microphone|выключить микрофон|"
@@ -535,14 +535,18 @@ class Caller:
         await asyncio.sleep(1.5)
         await phone.click(r"^(voice call|voice|audio|голосовой|аудиозвонок|голосовой звонок)$")  # если открылось меню
         log.warning("пранк: звоню %s…", number[:4] + "…")
-        for _ in range(28):  # ждём, пока ответят (около минуты: каждая проверка ~2 с)
-            await asyncio.sleep(1)
+        await asyncio.sleep(2)
+        log.warning("пранк: после набора — окон %d, кнопки: %s", len(phone.pages()), (await phone.buttons())[:60])
+        try:
+            await phone.pages()[-1].screenshot(path=str(self.data_dir / "prank_dial.png"), timeout=5000)
+        except Exception:
+            pass
+        for _ in range(28):  # ждём ответа до минуты (каждая проверка ~2 с); раньше времени не бросаем
             if await phone.connected():
                 break
-            if _ > 5 and not await phone.in_call():
-                return "не ответили / сбросили"
+            await asyncio.sleep(1)
         else:
-            await phone.click(END)
+            await phone.click(END) or await phone.click(r"^(cancel|cancel call|отмена|отменить|отменить звонок)$")
             return "не ответили за минуту"
         log.warning("пранк: ответили — включаю запись (%.0f с)", seconds)
         player = await self.audio.play(PRANK_RATE)
