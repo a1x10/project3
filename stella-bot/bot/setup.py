@@ -21,6 +21,9 @@ PAIR_HELP = ("WhatsApp на телефоне Стеллы -> Настройки 
              "«Привязать по номеру телефона» -> ввести код")
 
 
+CODE_TTL = 60  # сколько живёт код сопряжения WhatsApp, с
+
+
 def _pairing_code(data: dict[str, Any]) -> str | None:
     code = data.get("pairingCode") or (data.get("qrcode") or {}).get("pairingCode")
     if not code:
@@ -44,12 +47,19 @@ async def pair_by_number(evo: Evolution, number: str, webhook_url: str, webhook_
     await evo.set_webhook(webhook_url, webhook_secret)
     last = None
     waited = 0.0
+    asked_at = -1e9
+    # код просим ОДИН раз и ждём; повторный /instance/connect обрывает привязку, которая уже идёт на телефоне
+    # («не удалось связать устройство»). Новый код — только когда старый истёк (через минуту)
     while waited < timeout:
         try:
             if await evo.connection_state() == "open":
                 out("\nномер подключён ✅ Стелла в сети, добавляй её в группу")
                 return True
-            code = _pairing_code(await evo.connect())
+            code = None
+            if waited - asked_at >= CODE_TTL:
+                code = _pairing_code(await evo.connect())
+                if code:  # кода ещё нет — спросим на следующем шаге; есть — следующий только через минуту
+                    asked_at = waited
         except EvolutionError as exc:
             out(f"(Evolution: {exc})")
             code = None
@@ -57,8 +67,9 @@ async def pair_by_number(evo: Evolution, number: str, webhook_url: str, webhook_
             if last is None:
                 out(PAIR_HELP)
             else:
-                out("код обновился, вводи новый:")
+                out("старый код истёк, вот новый:")
             out(f"\n   КОД:  {code}\n")
+            out("введи его на телефоне Стеллы и жди здесь — не нажимай Ctrl+C, я сам скажу, когда подключится")
             last = code
         await sleep(poll)
         waited += poll

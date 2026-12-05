@@ -57,12 +57,7 @@ async def test_ensure_instance_creates_missing_instance(tmp_path, fetch_mode):
     await evo.close()
 
 
-async def test_pair_by_number_recreates_instance_and_shows_codes():
-    from bot.setup import pair_by_number
-
-    st = {"created_with": None, "deleted": [], "connects": 0, "webhook": False}
-    codes = [None, "ABCD1234", "ABCD1234", "WXYZ9876"]
-
+def _pair_server(st, codes, open_after_polls):
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if request.method == "DELETE":
@@ -75,15 +70,23 @@ async def test_pair_by_number_recreates_instance_and_shows_codes():
             st["webhook"] = True
             return httpx.Response(201, json={})
         if path == "/instance/connectionState/stella":
-            state = "open" if st["connects"] >= len(codes) else "connecting"
+            st["polls"] += 1
+            state = "open" if st["polls"] > open_after_polls else "connecting"
             return httpx.Response(200, json={"instance": {"instanceName": "stella", "state": state}})
         if path == "/instance/connect/stella":
-            code = codes[st["connects"]]
+            code = codes[min(st["connects"], len(codes) - 1)]
             st["connects"] += 1
             return httpx.Response(200, json={"pairingCode": code, "code": "qr", "count": st["connects"]})
         return httpx.Response(404, json={})
+    return handler
 
-    client = httpx.AsyncClient(base_url="http://evo", transport=httpx.MockTransport(handler))
+
+async def test_pair_by_number_asks_code_once_and_waits():
+    from bot.setup import pair_by_number
+
+    st = {"created_with": None, "deleted": [], "connects": 0, "webhook": False, "polls": 0}
+    client = httpx.AsyncClient(base_url="http://evo",
+                               transport=httpx.MockTransport(_pair_server(st, [None, "ABCD1234", "ZZZZ0000"], 10)))
     evo = Evolution("http://evo", "k", "stella", client=client)
     printed = []
     ok = await pair_by_number(evo, "77077568480", "http://bot:8000/webhook", "s", out=printed.append, sleep=nosleep)
@@ -92,5 +95,21 @@ async def test_pair_by_number_recreates_instance_and_shows_codes():
     assert ok
     assert st["created_with"] == "77077568480" and st["webhook"]
     assert st["deleted"] == ["/instance/logout/stella", "/instance/delete/stella"]
-    assert "ABCD-1234" in text and "WXYZ-9876" in text and text.count("ABCD-1234") == 1
-    assert "подключён" in text
+    # пока человек вводит код, сервер не дёргает /instance/connect (это обрывало привязку)
+    assert st["connects"] == 2 and "ABCD-1234" in text and "ZZZZ" not in text
+    assert "подключён" in text and "Ctrl+C" in text
+
+
+async def test_pair_by_number_new_code_after_it_expires():
+    from bot.setup import CODE_TTL, pair_by_number
+
+    st = {"created_with": None, "deleted": [], "connects": 0, "webhook": False, "polls": 0}
+    polls_for_two_codes = int(CODE_TTL / 3) + 3
+    client = httpx.AsyncClient(base_url="http://evo", transport=httpx.MockTransport(
+        _pair_server(st, ["ABCD1234", "WXYZ9876"], polls_for_two_codes)))
+    evo = Evolution("http://evo", "k", "stella", client=client)
+    printed = []
+    ok = await pair_by_number(evo, "77077568480", "u", "s", out=printed.append, sleep=nosleep)
+    await evo.close()
+    text = "\n".join(printed)
+    assert ok and st["connects"] == 2 and "ABCD-1234" in text and "WXYZ-9876" in text
