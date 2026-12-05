@@ -828,6 +828,40 @@ def build_router(get_brain: Callable[[Request], "Brain"]) -> APIRouter:
             raise HTTPException(404, detail="нет такого примера")
         return {"ok": True}
 
+    # ---------- вход Стеллы в WhatsApp по QR-коду (если отвалилась) ----------
+    def _wa(brain: Any) -> Any:
+        return getattr(brain.evo, "evo", brain.evo)  # если подключён Telegram — внутри общий объект
+
+    @router.get("/whatsapp")
+    async def whatsapp_state(request: Request, _: str = Depends(require_session)) -> dict[str, Any]:
+        try:
+            return {"state": await _wa(get_brain(request)).connection_state()}
+        except Exception as exc:
+            return {"state": "unknown", "detail": str(exc)[:200]}
+
+    @router.post("/whatsapp/qr")
+    async def whatsapp_qr(request: Request, body: dict[str, Any], _: str = Depends(require_session)) -> dict[str, Any]:
+        """QR для входа. fresh — пересоздать подключение (после «не удалось связать» или входа по коду)."""
+        brain = get_brain(request)
+        evo = _wa(brain)
+        try:
+            state = await evo.connection_state()
+            if state == "open":
+                return {"state": "open"}
+            if body.get("fresh"):
+                log.warning("панель: WhatsApp Стеллы — новый вход по QR")
+                await evo.delete_instance()
+                await asyncio.sleep(2)
+                await evo.create_instance()
+                await evo.set_webhook(brain.s.webhook_url, brain.s.webhook_secret)
+            data = await evo.connect()
+        except Exception as exc:
+            raise HTTPException(502, detail=f"WhatsApp-шлюз не дал QR: {str(exc)[:200]}") from exc
+        qr = str(data.get("base64") or (data.get("qrcode") or {}).get("base64") or "")
+        if qr and not qr.startswith("data:image"):
+            qr = "data:image/png;base64," + qr
+        return {"state": state, "qr": qr if qr.startswith("data:image/") else ""}
+
     # ---------- звонки: служба caller (WhatsApp Web + голосовой агент ElevenLabs) ----------
     async def _caller(request: Request, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         brain = get_brain(request)
