@@ -148,7 +148,7 @@ def build_circle_tools(brain: Any, chat: dict[str, Any], ctx: Any, persona: str)
     from .tools import ToolError
 
     s = brain.s
-    if persona == "mark" or not getattr(s, "circles_enabled", True) or not available(s):
+    if persona != "stella" or not getattr(s, "circles_enabled", True) or not available(s):
         return []
 
     async def send_circle(args: dict[str, Any]) -> str:

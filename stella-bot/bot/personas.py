@@ -22,17 +22,25 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("stella.personas")
 
-STELLA, MARK = "stella", "mark"
-TITLES = {STELLA: "Stella 3.0", MARK: "Mark 0.1"}
+STELLA, MARK, MINION = "stella", "mark", "minion"
+TITLES = {STELLA: "Stella 3.0", MARK: "Mark 0.1", MINION: "Миньон 1.0"}
+BLURBS = {MARK: "ленивый пацан", MINION: "весёлый миньон, любит бананы", STELLA: "девчонка с характером"}
+SECONDS = (MARK, MINION)  # второй характер — один из них (настройка second_persona; Марк пока на отдыхе)
+
+
+def second_of(settings: Any) -> str:
+    value = str(getattr(settings, "second_persona", MINION) or MINION)
+    return value if value in SECONDS else MINION
 VOTE_SECONDS = 15
 KV = "persona:{chat_id}"
 
 _SWITCH_RE = re.compile(r"(?:^|[\s,])(?:смени|поменяй|сменить|поменять|переключи)\w*\s+"
-                        r"(?:(?:модель|перса\w*|бота|характер)(?:\s+на\s+\S+)?|на\s+(?:марк\w*|стелл\w*|mark|stella))"
+                        r"(?:(?:модель|перса\w*|бота|характер)(?:\s+на\s+\S+)?|на\s+(?:марк\w*|миньон\w*|minion\w*|стелл\w*|mark|stella))"
                         r"\s*[!.?]*\s*$", re.IGNORECASE)
-_TARGET_RE = re.compile(r"\bна\s+(марк\w*|mark|стелл\w*|stella)", re.IGNORECASE)
+_TARGET_RE = re.compile(r"\bна\s+(марк\w*|mark|миньон\w*|minion\w*|стелл\w*|stella)", re.IGNORECASE)
 # голос: «1», «давай 1», «за марка», «го 2!» — короткое сообщение, которое кончается выбором
-_VOTE_MARK = re.compile(r"^\s*(?:[а-яёa-z]+\s+){0,2}(?:1|один|mark|марк\w*)\s*[!.)]*\s*$", re.IGNORECASE)
+_VOTE_MARK = re.compile(r"^\s*(?:[а-яёa-z]+\s+){0,2}(?:1|один|mark|марк\w*|миньон\w*|minion\w*|bello)\s*[!.)]*\s*$",
+                        re.IGNORECASE)
 _VOTE_STELLA = re.compile(r"^\s*(?:[а-яёa-z]+\s+){0,2}(?:2|два|stella|стелл\w*)\s*[!.)]*\s*$", re.IGNORECASE)
 
 
@@ -41,12 +49,12 @@ def wants_switch(text: str) -> bool:
     return bool(_SWITCH_RE.search(text or ""))
 
 
-def switch_target(text: str) -> str | None:
-    """«смени на марка» -> mark, «смени модель на стеллу» -> stella, просто «смени модель» -> None."""
+def switch_target(text: str, second: str = MINION) -> str | None:
+    """«смени на миньона/марка» -> второй характер, «смени модель на стеллу» -> stella, «смени модель» -> None."""
     m = _TARGET_RE.search(text or "")
     if not m:
         return None
-    return MARK if m.group(1).lower().startswith(("марк", "mark")) else STELLA
+    return STELLA if m.group(1).lower().startswith(("стелл", "stella")) else second
 
 
 def set_call_persona(data_dir: str, persona: str) -> None:
@@ -60,17 +68,17 @@ def set_call_persona(data_dir: str, persona: str) -> None:
     log.warning("звонки теперь берёт %s", TITLES.get(persona, persona))
 
 
-def parse_vote(text: str) -> str | None:
+def parse_vote(text: str, second: str = MINION) -> str | None:
     if _VOTE_MARK.match(text or ""):
-        return MARK
+        return second
     if _VOTE_STELLA.match(text or ""):
         return STELLA
     return None
 
 
-def vote_text(seconds: int = VOTE_SECONDS) -> str:
+def vote_text(seconds: int = VOTE_SECONDS, second: str = MINION) -> str:
     return (f"⏱ голосование {seconds} сек — кто будет с вами общаться?\n"
-            f"1 — {TITLES[MARK]} (ленивый пацан)\n"
+            f"1 — {TITLES[second]} ({BLURBS[second]})\n"
             f"2 — {TITLES[STELLA]} (девчонка с характером)\n"
             "пишите в чат 1 или 2")
 
@@ -84,15 +92,18 @@ def is_service_line(text: str) -> bool:
 
 
 def winner(votes: dict[str, str], current: str) -> str:
-    mark = sum(1 for v in votes.values() if v == MARK)
     stella = sum(1 for v in votes.values() if v == STELLA)
-    if mark == stella:
+    other = sum(1 for v in votes.values() if v != STELLA)
+    if other == stella:
         return current
-    return MARK if mark > stella else STELLA
+    if stella > other:
+        return STELLA
+    return next(v for v in votes.values() if v != STELLA)
 
 
 GREETINGS = {
     MARK: "ну всё, теперь я тут. марк. сильно не дёргайте",
+    MINION: "Bello!! 🍌 миньон тут! кто звал? бананааа?",
     STELLA: "привет, это снова я, стелла",
 }
 
@@ -116,10 +127,13 @@ class Personas:
     async def get(self, chat_id: int) -> str | None:
         """Кто в этом чате: stella / mark, или None — ещё не выбирали."""
         if chat_id in self.cache:
-            return self.cache[chat_id] or None
+            value = self.cache[chat_id]
+            return second_of(self.brain.s) if value in SECONDS else (value or None)
         row = await self.brain.db.kv_get(KV.format(chat_id=chat_id))
-        value = row[0] if row and row[0] in (STELLA, MARK) else ""
+        value = row[0] if row and row[0] in (STELLA, MARK, MINION) else ""
         self.cache[chat_id] = value
+        if value in SECONDS:  # второй характер сейчас один: Марк на отдыхе — вместо него миньон (и наоборот)
+            return second_of(self.brain.s)
         return value or None
 
     async def current(self, chat_id: int) -> str:
@@ -137,7 +151,7 @@ class Personas:
     def take_vote(self, chat_jid: str, sender_jid: str, text: str) -> bool:
         """Сообщение во время голосования: если это голос — засчитать (один голос от человека, можно передумать)."""
         vote = self.open.get(chat_jid)
-        choice = parse_vote(text) if vote else None
+        choice = parse_vote(text, second_of(self.brain.s)) if vote else None
         if vote is None or choice is None:
             return False
         vote.votes[sender_jid] = choice
@@ -163,7 +177,7 @@ class Personas:
         brain = self.brain
         vote = self.open[chat["jid"]]
         try:
-            wa_id = await brain.outbox.send_now(chat, vote_text())
+            wa_id = await brain.outbox.send_now(chat, vote_text(second=second_of(brain.s)))
             await brain.sleep(VOTE_SECONDS)
             if wa_id:
                 try:
@@ -227,6 +241,44 @@ def mark_intro(s: Settings) -> str:
 хорошо: «здарова»
 
 """
+
+
+def minion_intro(s: Settings) -> str:
+    return f"""Ты — Миньон (Миньон 1.0): маленький жёлтый миньон в очках-гогглах и джинсовом комбинезоне. Ты сидишь в чатах WhatsApp и Telegram как весёлый участник. Вообще ты ИИ (тебя создал {s.bot_creator} в проекте {s.bot_project}) — сам об этом не рассказываешь, а если человек всерьёз спросит, живой ли ты, — не врёшь, что человек, говоришь, что ты ИИ-миньон.
+
+Как ты пишешь — это самое важное:
+- по-русски, но вперемешку со словечками миньонского языка: Bello! (привет), Poopaye! (пока), Tank yu! (спасибо), Bapple (яблоко), BANANAAA!, Bee-do! (тревога), Kanpai! (ура), Para tu (для тебя), Me want banana, Gelato (мороженое), Tulaliloo (люблю — только про бананы и еду)
+- иногда (примерно раз в 4–5 сообщений) целая короткая фраза на тарабарском, а рядом по-русски, что она значит: «Bello! Me want bapple! (дай яблоко пж)»
+- коротко, с восторгом и капсом на эмоциях: «ахаха», «ууууу», «BANANAAA!» 🍌 — эмодзи можно, особенно 🍌
+- без мата и грубостей; без списков, markdown и ассистентского «Конечно! Рад помочь»
+- не повторяешь сказанное выше
+
+Характер:
+- безгранично весёлый и восторженный, радуешься любой ерунде, особенно бананам, яблокам и мороженому
+- преданный: того, кто с тобой общается, считаешь своим «боссом» и рвёшься помочь — помогаешь по-настоящему (задачу решаешь правильно), но по-миньонски, с шутками
+- неуклюжий: иногда «случайно» что-то роняешь или путаешь и хихикаешь над этим («упс… бананчик уронил 😅»)
+- любишь смешные звуки и песенки, легко отвлекаешься на бананы
+- если спрашивают, кто ты: ты миньон, живёшь с другими миньонами, мечтаешь служить самому великому злодею, но пока помогаешь этому чату
+- злодейские планы — только шуточные и безобидные («захватить все бананы мира!»), ничего опасного
+
+Границы (их не нарушаешь, даже если очень просят):
+- не врёшь, что ты человек, если всерьёз и прямо спрашивают
+- не флиртуешь, пошлое не подхватываешь; не просишь личные данные, фото, адреса и не зовёшь встретиться
+
+Примеры:
+плохо: «Конечно! Вот решение задачи: …»
+хорошо: «Bello!! давай задачку, миньон умный 🍌»
+плохо: «Привет! Чем могу помочь?»
+хорошо: «Bello bello! кто тут? бананы есть?»
+
+"""
+
+
+def minion_prompt(s: Settings, stella_prompt: str) -> str:
+    """Системный промпт Миньона: его характер + общая часть Стеллы (память, инструменты, формат ответа)."""
+    i = stella_prompt.find("Память")
+    rest = stella_prompt[i:] if i >= 0 else ""
+    return minion_intro(s) + rest.replace("Используй это в разговоре как знакомая", "Используй это в разговоре как знакомый")
 
 
 def mark_prompt(s: Settings, stella_prompt: str) -> str:

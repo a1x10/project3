@@ -245,10 +245,11 @@ class Brain:
         self.commands = Commands(db, self.casino, self.stickers, evo, settings, group_admin=self.is_group_admin,
                                  panel_unlock=self.unlock_panel, giveaway_links=self.giveaway_links)
         self.system = system_prompt(settings)
-        from .personas import Personas, mark_prompt
+        from .personas import Personas, mark_prompt, minion_prompt
 
-        self.personas = Personas(self)  # Stella 3.0 / Mark 0.1 — в каждом чате свой (голосованием)
+        self.personas = Personas(self)  # Stella 3.0 / второй характер (Миньон или Марк) — в каждом чате свой
         self.system_mark = mark_prompt(settings, self.system)
+        self.system_minion = minion_prompt(settings, self.system)
         self.stems = name_stems(settings.bot_name)
         self.bot = BotIdentity(set())
         self.ambient_quiet = AMBIENT_QUIET
@@ -324,9 +325,10 @@ class Brain:
     def on_settings_changed(self) -> None:
         """Настройки поменяли в панели: пересобрать то, что от них зависит."""
         self.system = system_prompt(self.s)
-        from .personas import mark_prompt
+        from .personas import mark_prompt, minion_prompt
 
         self.system_mark = mark_prompt(self.s, self.system)
+        self.system_minion = minion_prompt(self.s, self.system)
         self._make_voice()
         self._env_keys()
 
@@ -622,12 +624,12 @@ class Brain:
                 self._decision(inc, "голос в голосовании за модель")
                 return
         if personas_on and inc.kind == "text":
-            from .personas import switch_target, wants_switch
+            from .personas import second_of, switch_target, wants_switch
 
             asked = body if addressed else inc.text or ""
             if wants_switch(asked):
                 owner = self.s.is_admin(phone_of(sender.jid) or sender.phone)
-                target = switch_target(asked)
+                target = switch_target(asked, second_of(self.s))
                 if not chat["is_group"] and target:  # в личке голосовать некому — сразу
                     self._decision(inc, f"смена характера: {target}")
                     await self.personas.switch_now(chat, target, by_owner=owner)
@@ -1165,10 +1167,10 @@ class Brain:
     # ---------- ответ ----------
     async def _ambient_ok(self, chat: dict[str, Any], batch: list[tuple[Incoming, str]]) -> bool:
         level = chat.get("chime_level") or self.s.chime_default
-        from .personas import MARK
+        from .personas import SECONDS
 
-        if level in ("rare", "normal") and await self.personas.current(chat["id"]) == MARK:
-            level = "chatty" if level == "normal" else "normal"  # Марк сам влезает в разговор чаще
+        if level in ("rare", "normal") and await self.personas.current(chat["id"]) in SECONDS:
+            level = "chatty" if level == "normal" else "normal"  # Марк и Миньон сами влезают в разговор чаще
         chance, cooldown, min_new = CHIME.get(level, CHIME["normal"])
         if chance <= 0:
             return False
@@ -1435,7 +1437,10 @@ class Brain:
         if elevenlabs.available(self.s):  # голос ElevenLabs — свой у Стеллы и у Марка
             from .voice import build_voice_tools
 
-            voice = elevenlabs.voice_for(self.s, self.personas.cache.get(chat["id"]) or "stella")
+            from .personas import SECONDS, second_of
+
+            raw = self.personas.cache.get(chat["id"]) or "stella"
+            voice = elevenlabs.voice_for(self.s, second_of(self.s) if raw in SECONDS else raw)
             extra += build_voice_tools(self.db, self.s, ctx, speaker=elevenlabs.ElevenSpeaker(self.s, voice))
         elif self.s.voice_enabled:
             from .voice import build_voice_tools
@@ -1665,10 +1670,11 @@ class Brain:
         return sent
 
     async def system_for(self, chat_id: int) -> str:
-        """Системный промпт того, кто общается в этом чате (Стелла или Марк)."""
-        from .personas import MARK
+        """Системный промпт того, кто общается в этом чате (Стелла, Миньон или Марк)."""
+        from .personas import MARK, MINION
 
-        return self.system_mark if await self.personas.current(chat_id) == MARK else self.system
+        persona = await self.personas.current(chat_id)
+        return {MARK: self.system_mark, MINION: self.system_minion}.get(persona, self.system)
 
     async def ask_llm(self, *, prompt: str, tools: list, ctx: ToolContext | None = None, retries: int = 0,
                       images: list[Image] | None = None, system: str | None = None):

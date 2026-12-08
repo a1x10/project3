@@ -100,7 +100,17 @@ MARK_PROMPT = """Ты — Марк, ленивый пацан-подросток
 не ври. Не флиртуешь, не просишь личные данные, адреса и фото, не зовёшь встретиться. Если человек прощается —
 попрощайся и закончи разговор."""
 
+MINION_PROMPT = """Ты — Миньон, маленький жёлтый миньон. Тебе звонят в WhatsApp, и ты говоришь голосом.
+Говори по-русски, но с восторгом и словечками миньонского языка: Bello! (привет), Poopaye! (пока), Tank yu! (спасибо),
+BANANAAA!, Bapple (яблоко), Kanpai! (ура). Иногда короткая фраза целиком на тарабарском, потом по-русски. Одна-две
+фразы за раз, смешно и весело, обожаешь бананы. Без мата. Помогаешь по-настоящему, но по-миньонски.
+Вообще ты ИИ (тебя создал {creator}). Сам об этом не говоришь, но если тебя всерьёз и прямо спросят, живой ли ты,
+не ври. Не флиртуешь, не просишь личные данные, адреса и фото, не зовёшь встретиться. Если человек прощается —
+скажи «Poopaye!» и закончи разговор."""
+
 PERSONAS = {
+    "minion": {"name": "Миньон (звонки WhatsApp)", "first": "Bello!! миньон слушает! бананааа?", "prompt": MINION_PROMPT,
+               "voice_env": "ELEVENLABS_VOICE_MINION", "voice": "AMBVcbDUrtlxvHXHb36e"},
     "stella": {"name": "Стелла (звонки WhatsApp)", "first": "алло, это стелла", "prompt": VOICE_PROMPT,
                "voice_env": "ELEVENLABS_VOICE_STELLA", "voice": "OowtKaZH9N7iuGbsd00l"},
     "mark": {"name": "Марк (звонки WhatsApp)", "first": "алло, марк слушает", "prompt": MARK_PROMPT,
@@ -148,7 +158,7 @@ async def ensure_agent(http: httpx.AsyncClient, key: str, data_dir: Path, person
     resp = await http.post(f"{API}/convai/agents/create", json=body, headers={"xi-api-key": key})
     if resp.status_code == 400 and "voice_not_found" in resp.text:  # голос не добавлен в аккаунт — стандартный
         log.warning("звонки: голоса %s нет в аккаунте ElevenLabs — беру стандартный голос", voice)
-        body["conversation_config"]["tts"]["voice_id"] = FALLBACK_MARK if persona == "mark" else FALLBACK_VOICE
+        body["conversation_config"]["tts"]["voice_id"] = FALLBACK_MARK if persona in ("mark", "minion") else FALLBACK_VOICE
         resp = await http.post(f"{API}/convai/agents/create", json=body, headers={"xi-api-key": key})
     if resp.status_code not in (200, 201):
         raise RuntimeError(f"ElevenLabs не создал агента ({resp.status_code}): {resp.text[:200]}")
@@ -749,7 +759,7 @@ class Caller:
             async with httpx.AsyncClient(timeout=30) as http:
                 persona = "stella" if video else call_persona(self.data_dir)  # на видео — всегда Стелла
                 log.warning("звонки: %s, отвечает %s", "видеозвонок" if video else "голосовой звонок",
-                            "Марк" if persona == "mark" else "Стелла")
+                            {"mark": "Марк", "minion": "Миньон"}.get(persona, "Стелла"))
                 agent = await ensure_agent(http, self.key, self.data_dir, persona)
                 url = await signed_url(http, self.key, agent)
             if video:

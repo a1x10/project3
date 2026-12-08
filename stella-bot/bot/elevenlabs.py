@@ -88,7 +88,8 @@ class ElevenSpeaker:
                 if str(exc) != "voice_not_found" or self.voice in (FALLBACK_STELLA, FALLBACK_MARK):
                     raise
                 log.warning("голоса %s нет в аккаунте ElevenLabs — беру стандартный", self.voice)
-                self.voice = FALLBACK_MARK if self.voice == voice_for(self.s, "mark") else FALLBACK_STELLA
+                self.voice = (FALLBACK_MARK if self.voice in (voice_for(self.s, "mark"), voice_for(self.s, "minion"))
+                              else FALLBACK_STELLA)
                 pcm = await _post(self.s, f"/text-to-speech/{self.voice}", {"text": text, "model_id": model},
                                   params={"output_format": "pcm_24000"}, transport=self.transport)
         except ElevenError as exc:
@@ -97,7 +98,12 @@ class ElevenSpeaker:
         return MediaFile("audio", ogg, "audio/ogg; codecs=opus", "voice.ogg")
 
 
+VOICE_MINION = "AMBVcbDUrtlxvHXHb36e"  # Bobby — смешной, высокий, мультяшный
+
+
 def voice_for(settings: Any, persona: str) -> str:
+    if persona == "minion":
+        return str(getattr(settings, "elevenlabs_voice_minion", "") or VOICE_MINION)
     if persona == "mark":
         return str(getattr(settings, "elevenlabs_voice_mark", "") or VOICE_MARK)
     return str(getattr(settings, "elevenlabs_voice_stella", "") or VOICE_STELLA)

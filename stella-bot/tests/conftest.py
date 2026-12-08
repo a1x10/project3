@@ -159,7 +159,8 @@ def make_settings(tmp_path, **overrides) -> Settings:
         webhook_secret="s3cret",
         llm_switch_at=None,
         initiative_per_week=0,
-        persona_vote_first=False,  # голосование «Марк или Стелла» перед первым разговором — в своих тестах
+        persona_vote_first=False,
+        second_persona="mark",  # старые тесты характеров — на Марке; Миньон — в своих тестах  # голосование «Марк или Стелла» перед первым разговором — в своих тестах
         tunnel_metrics_url="",  # без настоящего туннеля Cloudflare
         sandbox_ultra="off",  # проект — одним запуском (ультра-режим проверяется отдельно)
         daily_budget_usd=12.0,

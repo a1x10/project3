@@ -9,8 +9,9 @@ from .conftest import GROUP, PETYA, VASYA, settle, upsert
 
 
 def test_vote_parsing():
-    assert parse_vote("1") == MARK and parse_vote("марк") == MARK and parse_vote(" 2 ") == STELLA
+    assert parse_vote("1", MARK) == MARK and parse_vote("марк", MARK) == MARK and parse_vote(" 2 ") == STELLA
     assert parse_vote("Стелла!") == STELLA and parse_vote("1 и 2") is None and parse_vote("привет") is None
+    assert parse_vote("1") == personas.MINION and parse_vote("за миньона") == personas.MINION
     assert wants_switch("смени модель") and wants_switch("стелла смени модель на марка")
     assert wants_switch("поменяй бота") and not wants_switch("смени аву")
     assert not wants_switch("надо смени модель телефона купить")
@@ -150,6 +151,7 @@ async def test_owner_switches_in_dm_and_calls(brain):
     assert saved == {"persona": "mark"}  # и звонки теперь берёт Марк
     assert any("марк" in (m.get("text") or "") for m in brain.evo.sent)
     assert personas.switch_target("стелла смени модель на стеллу") == STELLA
+    assert personas.switch_target("смени на миньона") == personas.MINION
     assert wants_switch("смени на марка") and wants_switch("поменяй на стеллу")
 
 
@@ -176,5 +178,33 @@ async def test_forget_clears_her_chat_notes_and_everything(brain):
 
 
 def test_loose_votes():
-    assert parse_vote("давай 1") == MARK and parse_vote("го 2!") == STELLA and parse_vote("за марка") == MARK
+    assert parse_vote("давай 1", MARK) == MARK and parse_vote("го 2!") == STELLA and parse_vote("за марка", MARK) == MARK
     assert parse_vote("1 и 2") is None and parse_vote("давай завтра в 1 час") is None
+
+
+def test_minion_prompt(settings):
+    from bot.persona import system_prompt
+
+    p = personas.minion_prompt(settings, system_prompt(settings))
+    assert p.startswith("Ты — Миньон") and "Bello" in p and "Poopaye" in p and "банан" in p.lower()
+    assert "Что ты умеешь" in p and "<молчу>" in p and "Ты — Стелла" not in p
+
+
+async def test_minion_replaces_mark(brain):
+    from .conftest import OWNER
+
+    brain.s.second_persona = "minion"
+    owner = f"{OWNER}@s.whatsapp.net"
+    await brain.handle_payload(upsert("смени на миньона", chat=owner, sender=owner))
+    await settle(brain)
+    chat = await brain.db.get_chat_by_jid(brain.s.evolution_instance, owner)
+    assert await brain.personas.current(chat["id"]) == personas.MINION
+    assert any("Bello" in (m.get("text") or "") for m in brain.evo.sent)
+    brain.llm.queue = ["Bello! 🍌"]
+    await brain.handle_payload(upsert("как дела", chat=owner, sender=owner))
+    await settle(brain)
+    assert brain.llm.calls[-1]["system"].startswith("Ты — Миньон")
+    # чат, где раньше был Марк, теперь — Миньон (Марк на отдыхе)
+    await brain.personas.set(chat["id"], MARK)
+    assert await brain.personas.current(chat["id"]) == personas.MINION
+    assert personas.vote_text(second=personas.MINION).splitlines()[1].startswith("1 — Миньон")

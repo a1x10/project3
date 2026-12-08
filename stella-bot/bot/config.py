@@ -138,6 +138,9 @@ class Settings:
     # Stella 3.0 / Mark 0.1: в каждом чате свой характер; перед первым разговором — голосование 15 с
     personas_enabled: bool = field(default_factory=lambda: _bool("PERSONAS_ENABLED", True))
     persona_vote_first: bool = field(default_factory=lambda: _bool("PERSONA_VOTE_FIRST", True))
+    # второй характер рядом со Стеллой: minion (Миньон) или mark (Марк — пока на отдыхе)
+    second_persona: str = field(default_factory=lambda: _str("SECOND_PERSONA", "minion"))
+    elevenlabs_voice_minion: str = field(default_factory=lambda: _str("ELEVENLABS_VOICE_MINION", "AMBVcbDUrtlxvHXHb36e"))
     mark_can_leave: bool = field(default_factory=lambda: _bool("MARK_CAN_LEAVE", True))
     # ElevenLabs: голосовые живым голосом и звук в видео (ключ — только в .env)
     elevenlabs_api_key: str = field(default_factory=lambda: _str("ELEVENLABS_API_KEY"))
