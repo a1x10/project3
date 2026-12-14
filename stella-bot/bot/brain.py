@@ -991,7 +991,8 @@ class Brain:
     def _decision(self, inc: Incoming, what: str) -> None:
         """Одна строка в лог на каждое входящее: видно, почему Стелла ответила или промолчала."""
         where = "группа" if inc.is_group else "личка"
-        log.info("%s %s, от %s: %s", where, mask_phone(inc.chat_jid), mask_phone(inc.sender_jid), what)
+        log.info("%s %s, от %s, на номер %s: %s", where, mask_phone(inc.chat_jid), mask_phone(inc.sender_jid),
+                 inc.instance or "?", what)
 
     async def _on_own_message(self, inc: Incoming) -> None:
         """fromMe: либо наше же сообщение (эхо), либо владелец сам пишет с телефона -> пауза в этом чате."""

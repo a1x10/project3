@@ -215,6 +215,9 @@ class Outbox:
                             humanize: bool = True, prefer_lid: bool = False) -> int:
         """Отправить ответ модели. Возвращает число отправленных сообщений."""
         _use_chat(chat)
+        from .multiwa import current
+
+        log.info("ответ в %s — с номера %s", mask_phone(chat["jid"]), current() or chat.get("instance") or "основного")
         sent = 0
         first_text = True
         protect = {self.s.bot_name} | {p.name for p in people} | {p.push_name for p in people if p.push_name}
