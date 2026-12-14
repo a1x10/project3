@@ -119,3 +119,25 @@ async def test_panel_add_list_remove_numbers(multi_brain):
             assert r.status_code == 404  # основной номер так не удалить
             r = await panel.get("/admin/api/whatsapp", headers=h)
             assert [n["instance"] for n in r.json()["numbers"]] == ["stella", "stella3"]
+
+
+async def test_number_added_outside_panel_is_learned(multi_brain):
+    """Номер подключили в консоли (bot.setup --instance stella3), в панели его нет — бот узнаёт его по вебхуку."""
+    brain, made = multi_brain
+    brain.llm.queue = ["ответ с третьего"]
+    payload = upsert("стелла привет", chat=VASYA, sender=VASYA)
+    payload["instance"] = "stella3"
+    await asyncio.create_task(brain.handle_payload(payload))
+    await settle(brain)
+    assert "stella3" in brain.wa_numbers().extras()
+    assert any("третьего" in (m.get("text") or "") for m in made["stella3"].sent)
+    assert not [m for m in made["stella"].sent if m["type"] == "text"]
+    row = await brain.db.kv_get(multiwa.KV)
+    assert "stella3" in row[0]
+
+
+def test_extra_name():
+    assert multiwa.is_extra_name("stella", "stella2")
+    assert not multiwa.is_extra_name("stella", "stella")
+    assert not multiwa.is_extra_name("stella", "evil")
+    assert not multiwa.is_extra_name("stella", "stella1")

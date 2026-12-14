@@ -521,11 +521,17 @@ class Brain:
 
     # ---------- события ----------
     async def handle_payload(self, payload: dict[str, Any]) -> None:
-        from .multiwa import use
+        from .multiwa import is_extra_name, use
 
         event = event_name(payload)
         instance = str(payload.get("instance") or "")
         wa = self.wa_numbers()
+        if wa is not None and instance not in wa.clients and is_extra_name(wa.main, instance):
+            # номер подключили в обход панели (python -m bot.setup --instance stella2) — запоминаем сами,
+            # иначе ответы уходили бы с основного номера
+            wa.add(instance)
+            await self.save_wa_numbers()
+            log.info("новый номер WhatsApp: %s — отвечаю с него", instance)
         if wa is not None and instance in wa.clients:
             use(instance)  # отвечать будем с того же номера
         try:
