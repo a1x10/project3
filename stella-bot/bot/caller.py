@@ -675,7 +675,10 @@ class Caller:
         stamp = str(int(time.time() * 1000))
         voice = results / f"{stamp}.ogg"
         try:
-            record["result"] = "пранк: " + await self.run_prank(str(data["number"]), audio, record_to=voice)
+            alarm = bool(data.get("alarm"))
+            label = "🚨 тревожный звонок тебе" if alarm else "пранк"
+            record["result"] = f"{label}: " + await self.run_prank(str(data["number"]), audio,
+                                                                  record_to=None if alarm else voice)
         except Exception as exc:
             log.warning("пранк не получился: %s", exc)
             record["result"] = f"пранк: ошибка {str(exc)[:120]}"
@@ -994,7 +997,7 @@ async def main() -> None:
     line = env("CALLER_LINE", "caller")  # caller — Стелла; prankline — второй номер только для пранков
     data = Path(env("DATA_DIR", "data")) / line
     caller = Caller(data, key=env("ELEVENLABS_API_KEY"), max_minutes=float(env("CALL_MAX_MINUTES", "10") or 10),
-                    max_per_day=int(env("CALL_MAX_PER_DAY", "30") or 30), prank_only=line == "prankline")
+                    max_per_day=int(env("CALL_MAX_PER_DAY", "30") or 30), prank_only=line.startswith("prankline"))
     setup_display_and_sound()
     server = uvicorn.Server(uvicorn.Config(make_app(caller), host="0.0.0.0", port=PORT, log_level="warning"))
     serve = asyncio.ensure_future(server.serve())

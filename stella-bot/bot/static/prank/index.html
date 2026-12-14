@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Пранк-пульт</title>
+<link rel="stylesheet" href="prank.css">
+</head>
+<body>
+<main>
+  <h1>😈 Пранк-пульт</h1>
+  <section id="login" class="card">
+    <p class="muted">Введи код доступа</p>
+    <form id="login-form">
+      <input id="code" type="password" autocomplete="current-password" placeholder="код" required>
+      <button type="submit">Войти</button>
+    </form>
+    <p id="login-msg" class="msg"></p>
+  </section>
+  <section id="app" hidden>
+    <div id="lines" class="lines"></div>
+    <form id="call-form" class="card">
+      <h2>Позвонить</h2>
+      <label>Линия <select id="line"></select></label>
+      <label>Номер (с кодом страны) <input id="number" inputmode="tel" placeholder="77011234567" required></label>
+      <label>Аудио <input id="audio" type="file" accept="audio/*,video/mp4,.ogg,.opus,.m4a" required></label>
+      <button type="submit" id="call-btn">📞 Позвонить</button>
+      <p id="call-msg" class="msg"></p>
+    </form>
+    <button id="logout" class="ghost">Выйти</button>
+  </section>
+</main>
+<script src="prank.js"></script>
+</body>
+</html>

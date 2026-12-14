@@ -521,8 +521,10 @@ def build_router(get_brain: Callable[[Request], "Brain"]) -> APIRouter:
             token = auth.new_session(ip)
             log.warning("вход в панель (%s)", ip)
             # о каждом входе — отдельно (без «не чаще раза в 10 минут»), при обрыве WhatsApp — позже
-            brain.spawn(brain.tell_owner(f"🔐 Вход в панель Стеллы (адрес {ip}). Если это не ты — смени "
-                                         "PANEL_PASSWORD_1/2 в .env и перезапусти бота: все входы сбросятся."))
+            from .guard import device_key
+
+            agent = request.headers.get("user-agent", "")
+            brain.spawn(brain.guard.on_login("панель Стеллы", device_key("panel", ip, agent), ip, agent))
             return JSONResponse({"token": token, "expires_in": int(brain.s.panel_session_hours * 3600)})
         log.warning("неверный вход в панель (%s)%s", ip, f", блокировка: {locked}" if locked else "")
         if locked:
@@ -530,6 +532,7 @@ def build_router(get_brain: Callable[[Request], "Brain"]) -> APIRouter:
             what = "для всех на час" if locked == "global" else f"для адреса {ip}"
             brain.spawn(brain.tell_owner(f"⚠️ Кто-то подбирает пароли к панели Стеллы — вход заблокирован {what}. "
                                          "Снять блокировку: напиши Стелле «стелла разблокируй панель»."))
+            brain.spawn(brain.guard.on_bruteforce("панели Стеллы", ip))
         return JSONResponse({"error": "wrong"}, status_code=401)
 
     @router.post("/logout")

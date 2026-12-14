@@ -155,6 +155,8 @@ class Settings:
     # с какой линии звонят пранки: prankline — второй номер (служба prankline), caller — номер Стеллы
     prank_line: str = field(default_factory=lambda: _str("PRANK_LINE", "prankline"))
     prank_caller_url: str = field(default_factory=lambda: _str("PRANK_CALLER_URL", "http://prankline:8090"))
+    # сайт пранков (/prank/): код доступа — только владельцу; пусто или короче 6 символов — сайт выключен
+    prank_site_code: str = field(default_factory=lambda: _str("PRANK_SITE_CODE"))
     prank_gap_minutes: float = field(default_factory=lambda: _float("PRANK_GAP_MINUTES", 0))  # пауза между пранками; 0 — нет
     caller_url: str = field(default_factory=lambda: _str("CALLER_URL", "http://caller:8090"))
     # кружки (видеосообщения) Стеллы из её 3D-комнаты: нужен ключ ElevenLabs и модель data/caller/stella.vrm

@@ -42,7 +42,7 @@ def setup_logging(level: str) -> None:
 ADMIN_BODY_LIMIT = 64 * 1024
 WEBHOOK_BODY_LIMIT = 20 * 1024 * 1024
 # что видно из интернета через туннель Cloudflare: панель, её API и страница розыгрыша
-PUBLIC_PREFIXES = ("/panel", "/admin/api", "/giveaway")
+PUBLIC_PREFIXES = ("/panel", "/admin/api", "/giveaway", "/prank")
 SMALL_BODY_PREFIXES = ("/admin", "/giveaway")
 
 
@@ -178,6 +178,13 @@ def create_app(s: Settings = settings, brain: Brain | None = None) -> FastAPI:
         return b.giveaway if b.s.giveaway_enabled else None
 
     app.include_router(build_giveaway_router(giveaway_of))
+    # сайт пранков: /prank/ — страница, /prank/api — вход по коду, линии, звонок
+    from .prank_site import build_router as build_prank_router
+
+    app.include_router(build_prank_router(lambda request: request.app.state.brain))
+    prank_dir = os.path.join(os.path.dirname(__file__), "static", "prank")
+    if os.path.isdir(prank_dir):
+        app.mount("/prank", StaticFiles(directory=prank_dir, html=True), name="prank")
     if os.path.isdir(PANEL_DIR):
         app.mount("/panel", StaticFiles(directory=PANEL_DIR, html=True), name="panel")
 

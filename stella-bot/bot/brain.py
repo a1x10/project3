@@ -248,6 +248,9 @@ class Brain:
         from .personas import Personas, mark_prompt, minion_prompt
 
         self.personas = Personas(self)  # Stella 3.0 / второй характер (Миньон или Марк) — в каждом чате свой
+        from .guard import LoginGuard
+
+        self.guard = LoginGuard(self)  # охрана входа в панель и на сайт пранков: «это я» или тревожный звонок
         self.system_mark = mark_prompt(settings, self.system)
         self.system_minion = minion_prompt(settings, self.system)
         self.stems = name_stems(settings.bot_name)
@@ -663,6 +666,16 @@ class Brain:
                     return
             self._decision(inc, "чат на паузе (снять: «стелла вернись»)")
             return
+        if (inc.kind == "text" and not chat["is_group"] and self.guard.pending
+                and norm(inc.text or "").strip(" !.)") in ("это я", "я", "да это я", "все ок", "свои")
+                and self.s.is_admin(phone_of(sender.jid) or sender.phone)):
+            n = await self.guard.confirm()  # вход с нового устройства — это был он
+            self._decision(inc, "владелец подтвердил вход")
+            from .casino import CasinoResult
+
+            self.spawn(self.outbox.send_result(chat, CasinoResult([f"ок, запомнила устройство 👍 (входов: {n})"]),
+                                               reply_to=inc))
+            return
         if inc.kind == "text" and not chat["is_group"] and PRANK_RE.match(inc.text or ""):
             if self.s.is_admin(phone_of(sender.jid) or sender.phone):  # пранк-звонок другу — только владелец
                 self._decision(inc, "пранк-звонок")
@@ -771,6 +784,12 @@ class Brain:
             if voice is not None:
                 voice.unlink(missing_ok=True)
         return sent
+
+    async def owner_chat(self) -> dict[str, Any] | None:
+        """Личка владельца на основном номере (туда — итоги пранков и тревоги)."""
+        if not self.s.owner_phone:
+            return None
+        return await self.db.get_or_create_chat(self.s.evolution_instance, f"{self.s.owner_phone}@s.whatsapp.net", False)
 
     @staticmethod
     async def _line_alive(url: str) -> bool:
