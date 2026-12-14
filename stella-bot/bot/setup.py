@@ -145,9 +145,10 @@ async def main() -> int:
     ap.add_argument("--number", help="номер телефона Стеллы в международном формате (+7 707 ... или 7707...)")
     ap.add_argument("--status", action="store_true", help="только показать состояние")
     ap.add_argument("--qr", action="store_true", help="вход по QR-коду прямо в консоли")
+    ap.add_argument("--instance", help="какой номер (инстанс): stella2, stella3… — добавленный в панели")
     args = ap.parse_args()
 
-    evo = Evolution(settings.evolution_url, settings.evolution_api_key, settings.evolution_instance)
+    evo = Evolution(settings.evolution_url, settings.evolution_api_key, args.instance or settings.evolution_instance)
     try:
         if await evo.find_own_instance() is None:
             await evo.create_instance()

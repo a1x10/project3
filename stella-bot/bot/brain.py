@@ -259,6 +259,7 @@ class Brain:
         self._trust: dict[int, tuple[float, bool]] = {}  # человек -> (когда проверили, свой ли) — режим друзей
         self._limit_told: dict[int, float] = {}  # человек -> когда сказали «вы достигли лимита»
         self.connection_state = "unknown"
+        self.wa_states: dict[str, str] = {}  # дополнительные номера WhatsApp: состояние подключения
         self.disconnected_at: float | None = None
         self._last_alert: dict[str, float] = {}
         self.tasks: set[asyncio.Task] = set()
@@ -302,6 +303,7 @@ class Brain:
                 self.admin.import_locks(json.loads(saved_locks[0]))  # блокировки подбора переживают перезапуск
             except ValueError:
                 pass
+        await self.load_wa_numbers()
         await self.stickers.init()
         await self.refresh_spend()
         saved = await self.db.kv_get("bot_jids")
@@ -423,6 +425,36 @@ class Brain:
         except Exception as exc:
             log.warning("не удалось поменять настройку звонков в Evolution: %s", exc)
 
+    # ---------- несколько номеров WhatsApp ----------
+    def wa_numbers(self) -> Any:
+        """MultiEvolution (несколько номеров) или None, если бот запущен с одним клиентом (тесты)."""
+        from .multiwa import multi
+
+        return multi(self.evo)
+
+    async def load_wa_numbers(self) -> None:
+        from .multiwa import KV
+
+        wa = self.wa_numbers()
+        row = await self.db.kv_get(KV)
+        if wa is None or not row or not row[0]:
+            return
+        try:
+            names = [str(n) for n in json.loads(row[0]) if str(n)]
+        except ValueError:
+            names = []
+        for name in names:
+            wa.add(name)
+        if names:
+            log.info("дополнительные номера WhatsApp: %s", ", ".join(names))
+
+    async def save_wa_numbers(self) -> None:
+        from .multiwa import KV
+
+        wa = self.wa_numbers()
+        if wa is not None:
+            await self.db.kv_set(KV, json.dumps(wa.extras()))
+
     async def ensure_instance(self) -> None:
         """Создать инстанс (если нет) и прописать вебхук. Ошибки не валят бота — Evolution может ещё стартовать."""
         for attempt in range(30):
@@ -440,6 +472,7 @@ class Brain:
                 if inst.get("connectionStatus"):
                     self.connection_state = inst["connectionStatus"]
                 log.info("вебхук Evolution настроен, WhatsApp: %s", self.connection_state)
+                await self._ensure_extra_numbers()
                 return
             except EvolutionError as exc:
                 if exc.status == 401:
@@ -448,6 +481,23 @@ class Brain:
                     log.warning("Evolution пока недоступен (%s), попытка %d", exc, attempt + 1)
                 await self.sleep(min(5 * (attempt + 1), 30))
         log.error("не удалось настроить Evolution — проверьте docker compose logs evolution")
+
+    async def _ensure_extra_numbers(self) -> None:
+        """Дополнительные номера: инстанс и вебхук (тот же адрес — в событии есть имя инстанса)."""
+        from .multiwa import use
+
+        wa = self.wa_numbers()
+        for name in wa.extras() if wa is not None else []:
+            use(name)
+            try:
+                client = wa.get(name)
+                if await client.find_own_instance() is None:
+                    await client.create_instance()
+                await client.set_webhook(self.s.webhook_url, self.s.webhook_secret)
+                self.wa_states[name] = await client.connection_state()
+            except Exception as exc:
+                log.warning("номер %s: не настроить (%s)", name, exc)
+        use(wa.main if wa is not None else "")
 
     async def learn_own_jids(self) -> None:
         """Свой LID: без него не видно, что её отметили через @ в группах."""
@@ -471,14 +521,27 @@ class Brain:
 
     # ---------- события ----------
     async def handle_payload(self, payload: dict[str, Any]) -> None:
+        from .multiwa import use
+
         event = event_name(payload)
+        instance = str(payload.get("instance") or "")
+        wa = self.wa_numbers()
+        if wa is not None and instance in wa.clients:
+            use(instance)  # отвечать будем с того же номера
         try:
             if event == "messages.upsert":
                 inc = parse_upsert(payload)
                 if inc:
                     await self.on_message(inc)
             elif event == "connection.update":
-                await self.on_connection(payload.get("data") or {})
+                if wa is not None and instance in wa.clients and instance != wa.main:
+                    state = str((payload.get("data") or {}).get("state") or "")
+                    if state:
+                        self.wa_states[instance] = state  # дополнительный номер: только запоминаем
+                        if state == "open":
+                            self.spawn(self.learn_own_jids())
+                else:
+                    await self.on_connection(payload.get("data") or {})
         except Exception:
             log.exception("ошибка при обработке события %s", event)
 
@@ -1199,6 +1262,9 @@ class Brain:
         chat = await self.db.get_chat_by_jid(inc0.instance or self.s.evolution_instance, chat_jid)
         if chat is None or chat_paused(chat):
             return
+        from .multiwa import use
+
+        use(chat.get("instance"))
         levels = {lvl for _, lvl in batch}
         mode = DIRECT if DIRECT in levels else CONTINUE if CONTINUE in levels else AMBIENT
         if self.s.model_off():  # кончились бонусные кредиты: модель не зовём, свой баланс не тратим
@@ -1829,7 +1895,10 @@ class Brain:
             return []
         p = self.initiative_probability()
         started = []
-        for chat in await self.db.group_chats(self.s.evolution_instance):
+        wa = self.wa_numbers()
+        instances = wa.names() if wa is not None else [self.s.evolution_instance]
+        all_groups = [c for name in instances for c in await self.db.group_chats(name)]
+        for chat in all_groups:
             if not self._chat_allowed(chat["jid"], True):
                 continue
             if chat_paused(chat, now):
@@ -1849,13 +1918,17 @@ class Brain:
             if self.rng.random() >= p:
                 continue
             await self.db.update_chat(chat["id"], last_initiative_at=now)
-            self.spawn(self.initiate(chat["jid"]))
+            self.spawn(self.initiate(chat["jid"], chat.get("instance")))
             started.append(chat["id"])
         return started
 
-    async def initiate(self, chat_jid: str) -> bool:
+    async def initiate(self, chat_jid: str, instance: str | None = None) -> bool:
         """Стелла сама пишет в группу. True — если что-то отправила."""
-        chat = await self.db.get_chat_by_jid(self.s.evolution_instance, chat_jid)
+        from .multiwa import use
+
+        chat = await self.db.get_chat_by_jid(instance or self.s.evolution_instance, chat_jid)
+        if chat is not None:
+            use(chat.get("instance"))
         if chat is None or chat_paused(chat):
             return False
         grudges = await self.db.active_grudges(chat["id"])

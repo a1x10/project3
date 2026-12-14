@@ -1393,33 +1393,59 @@
     clearTimeout(S.prankTimer);
     if (S.tab === "settings" && ["need_qr", "starting", "in_call"].includes(state)) S.prankTimer = setTimeout(() => loadPrankLine(), 10000);
   }
-  // ---------- вход Стеллы в WhatsApp по QR (если отвалилась) ----------
-  async function loadWhatsApp(qrFresh) {
+  // ---------- номера WhatsApp Стеллы: вход по QR, добавить ещё номер, отвязать ----------
+  async function loadWhatsApp(qrFor, fresh) {
     const box = $("wa-body");
     if (!box) return;
-    let r;
+    let r, qr = null;
     try {
-      r = qrFresh === undefined ? await api("GET", "/whatsapp") : await api("POST", "/whatsapp/qr", { fresh: !!qrFresh });
+      if (qrFor !== undefined) {
+        const q = await api("POST", "/whatsapp/qr", { instance: qrFor, fresh: !!fresh });
+        if (typeof q.qr === "string" && q.qr.startsWith("data:image/")) qr = { instance: qrFor, src: q.qr };
+      }
+      r = await api("GET", "/whatsapp");
     } catch (e) {
       if (e.handled) return;
       if (e.status === 404) { setKids(box, h("h3", { class: "card-title", text: "WhatsApp Стеллы" }), h("p", { class: "muted small", text: "Обнови бота на сервере — этот раздел появится." })); return; }
       showError(e); return;
     }
-    const state = String(r.state || "unknown");
-    const ok = state === "open";
+    const numbers = Array.isArray(r.numbers) && r.numbers.length ? r.numbers : [{ instance: "", state: r.state, main: true }];
     const kids = [h("h3", { class: "card-title", text: "WhatsApp Стеллы" }),
-      h("p", { class: ok ? "small" : "small bad-text", text: ok ? "Подключена ✅" : "Не подключена (" + state + ")" })];
-    if (!ok) {
-      kids.push(h("p", { class: "muted small", text: "Нажми «Показать QR» и отсканируй телефоном Стеллы: WhatsApp → Настройки → Связанные устройства → Привязка устройства. QR обновляется сам каждые 30 секунд." }));
-      if (typeof r.qr === "string" && r.qr.startsWith("data:image/")) kids.push(h("img", { src: r.qr, alt: "QR-код для входа Стеллы в WhatsApp", class: "ms-qr" }));
-      const show = h("button", { type: "button", class: "btn primary", text: r.qr ? "Новый QR" : "Показать QR" });
-      show.addEventListener("click", () => busy(show, () => loadWhatsApp(true)));
-      kids.push(h("div", { class: "btn-row" }, [show]));
-    }
+      h("p", { class: "muted small", text: "Стелла одна, но может сидеть на нескольких номерах: в каждом чате отвечает с того номера, куда ей написали. Вход — QR телефоном с этим номером: WhatsApp → Настройки → Связанные устройства → Привязка устройства." })];
+    let waiting = false;
+    numbers.forEach((n, i) => {
+      const ok = n.state === "open";
+      if (!ok) waiting = true;
+      const title = (n.main ? "Основной номер" : "Номер " + (i + 1)) + (n.instance ? " (" + n.instance + ")" : "");
+      kids.push(h("h4", { class: "sub-title", text: title }));
+      kids.push(h("p", { class: ok ? "small" : "small bad-text", text: ok ? "Подключён ✅" : "Не подключён (" + valueText(n.state) + ")" }));
+      if (qr && qr.instance === n.instance) kids.push(h("img", { src: qr.src, alt: "QR-код для входа: " + title, class: "ms-qr" }));
+      const row = [];
+      if (!ok) {
+        const show = h("button", { type: "button", class: "btn primary", text: qr && qr.instance === n.instance ? "Новый QR" : "Показать QR" });
+        show.addEventListener("click", () => busy(show, () => loadWhatsApp(n.instance, true)));
+        row.push(show);
+      }
+      if (!n.main) {
+        const del = h("button", { type: "button", class: "btn danger", text: "Отвязать номер" });
+        del.addEventListener("click", () => {
+          if (!confirm("Отвязать этот номер от Стеллы? Чаты с него перестанут получать ответы.")) return;
+          busy(del, async () => { await api("DELETE", "/whatsapp/" + encodeURIComponent(n.instance)); toast("Номер отвязан"); await loadWhatsApp(); });
+        });
+        row.push(del);
+      }
+      if (row.length) kids.push(h("div", { class: "btn-row" }, row));
+    });
+    const add = h("button", { type: "button", class: "btn ghost", text: "+ Добавить номер" });
+    add.addEventListener("click", () => busy(add, async () => {
+      const a = await api("POST", "/whatsapp/add");
+      toast("Номер добавлен — отсканируй QR");
+      await loadWhatsApp(a.instance, false);
+    }));
+    kids.push(h("div", { class: "btn-row" }, [add]));
     setKids(box, ...kids);
     clearTimeout(S.waTimer);
-    if (!ok && r.qr && S.tab === "settings") S.waTimer = setTimeout(() => loadWhatsApp(false), 30000);
-    else if (!ok && S.tab === "settings") S.waTimer = setTimeout(() => loadWhatsApp(), 15000);
+    if (waiting && S.tab === "settings") S.waTimer = setTimeout(() => (qr ? loadWhatsApp(qr.instance, false) : loadWhatsApp()), qr ? 30000 : 15000);
   }
   // ---------- звонки: WhatsApp Web на сервере берёт трубку, говорит агент ElevenLabs ----------
   const CALL_STATES = { starting: "запускается", need_qr: "нужно войти по QR", ready: "ждёт звонков",

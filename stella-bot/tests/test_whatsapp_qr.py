@@ -33,7 +33,7 @@ async def test_panel_gives_qr_when_disconnected(panel, brain):  # noqa: F811
 async def test_panel_no_qr_when_connected(panel, brain):  # noqa: F811
     h = auth((await login(panel)).json()["token"])
     r = await panel.post("/admin/api/whatsapp/qr", json={"fresh": True}, headers=h)
-    assert r.json() == {"state": "open"}
+    assert r.json()["state"] == "open" and "qr" not in r.json()
 
 
 async def test_whatsapp_qr_needs_login(panel):  # noqa: F811

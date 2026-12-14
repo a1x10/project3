@@ -842,22 +842,43 @@ def build_router(get_brain: Callable[[Request], "Brain"]) -> APIRouter:
 
     @router.get("/whatsapp")
     async def whatsapp_state(request: Request, _: str = Depends(require_session)) -> dict[str, Any]:
-        try:
-            return {"state": await _wa(get_brain(request)).connection_state()}
-        except Exception as exc:
-            return {"state": "unknown", "detail": str(exc)[:200]}
+        """Все номера Стеллы: основной и дополнительные, с состоянием подключения."""
+        from .multiwa import use
+
+        brain = get_brain(request)
+        wa = brain.wa_numbers()
+        names = wa.names() if wa is not None else [brain.s.evolution_instance]
+        numbers = []
+        for name in names:
+            use(name)
+            try:
+                state = await _wa(brain).connection_state()
+            except Exception as exc:
+                state = "unknown"
+                log.info("номер %s: состояние не узнать: %s", name, exc)
+            numbers.append({"instance": name, "state": state, "main": name == names[0]})
+        use(names[0])
+        main = numbers[0]["state"] if numbers else "unknown"
+        return {"state": main, "numbers": numbers}
 
     @router.post("/whatsapp/qr")
     async def whatsapp_qr(request: Request, body: dict[str, Any], _: str = Depends(require_session)) -> dict[str, Any]:
-        """QR для входа. fresh — пересоздать подключение (после «не удалось связать» или входа по коду)."""
+        """QR для входа номера. fresh — пересоздать подключение. instance — какой номер (по умолчанию основной)."""
+        from .multiwa import use
+
         brain = get_brain(request)
+        wa = brain.wa_numbers()
+        instance = str(body.get("instance") or "")
+        if wa is not None and instance and instance not in wa.clients:
+            raise HTTPException(404, detail="нет такого номера")
+        use(instance or (wa.main if wa is not None else ""))
         evo = _wa(brain)
         try:
             state = await evo.connection_state()
             if state == "open":
-                return {"state": "open"}
+                return {"state": "open", "instance": instance}
             if body.get("fresh"):
-                log.warning("панель: WhatsApp Стеллы — новый вход по QR")
+                log.warning("панель: WhatsApp Стеллы (%s) — новый вход по QR", instance or "основной")
                 await evo.delete_instance()
                 await asyncio.sleep(2)
                 await evo.create_instance()
@@ -868,7 +889,57 @@ def build_router(get_brain: Callable[[Request], "Brain"]) -> APIRouter:
         qr = str(data.get("base64") or (data.get("qrcode") or {}).get("base64") or "")
         if qr and not qr.startswith("data:image"):
             qr = "data:image/png;base64," + qr
-        return {"state": state, "qr": qr if qr.startswith("data:image/") else ""}
+        return {"state": state, "instance": instance, "qr": qr if qr.startswith("data:image/") else ""}
+
+    @router.post("/whatsapp/add")
+    async def whatsapp_add(request: Request, _: str = Depends(require_session)) -> dict[str, Any]:
+        """Ещё один номер для Стеллы: новый инстанс, вебхук — и QR для входа."""
+        from .multiwa import use
+
+        brain = get_brain(request)
+        wa = brain.wa_numbers()
+        if wa is None:
+            raise HTTPException(409, detail="несколько номеров недоступны в этом режиме")
+        if len(wa.extras()) >= 5:
+            raise HTTPException(409, detail="больше 6 номеров не держу")
+        name = wa.next_name()
+        wa.add(name)
+        use(name)
+        try:
+            evo = wa.get(name)
+            if await evo.find_own_instance() is None:
+                await evo.create_instance()
+            await evo.set_webhook(brain.s.webhook_url, brain.s.webhook_secret)
+            data = await evo.connect()
+        except Exception as exc:
+            wa.remove(name)
+            raise HTTPException(502, detail=f"WhatsApp-шлюз не создал номер: {str(exc)[:200]}") from exc
+        await brain.save_wa_numbers()
+        log.warning("панель: добавлен номер WhatsApp %s", name)
+        qr = str(data.get("base64") or (data.get("qrcode") or {}).get("base64") or "")
+        if qr and not qr.startswith("data:image"):
+            qr = "data:image/png;base64," + qr
+        return {"instance": name, "state": "connecting", "qr": qr if qr.startswith("data:image/") else ""}
+
+    @router.delete("/whatsapp/{instance}")
+    async def whatsapp_remove(instance: str, request: Request, _: str = Depends(require_session)) -> dict[str, Any]:
+        """Отвязать дополнительный номер (основной так не удалить)."""
+        from .multiwa import use
+
+        brain = get_brain(request)
+        wa = brain.wa_numbers()
+        if wa is None or instance not in wa.extras():
+            raise HTTPException(404, detail="нет такого дополнительного номера")
+        use(instance)
+        try:
+            await wa.get(instance).delete_instance()
+        except Exception as exc:
+            log.warning("номер %s: не удалось удалить в шлюзе: %s", instance, exc)
+        wa.remove(instance)
+        brain.wa_states.pop(instance, None)
+        await brain.save_wa_numbers()
+        log.warning("панель: номер WhatsApp %s отвязан", instance)
+        return {"ok": True}
 
     # ---------- звонки: служба caller (WhatsApp Web + голосовой агент ElevenLabs) ----------
     async def _caller(request: Request, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:

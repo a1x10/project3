@@ -19,6 +19,13 @@ from .parser import Incoming
 from .stickers import StickerLibrary
 from .util import jid_digits, mask_phone
 
+def _use_chat(chat: dict[str, Any]) -> None:
+    """Отправка в чат — с того номера WhatsApp, через который этот чат пришёл."""
+    from .multiwa import use
+
+    use(chat.get("instance"))
+
+
 log = logging.getLogger("stella.outbox")
 
 EVERYONE_RE = re.compile(r"@(все|всем|всех|all|everyone)(?![\wА-Яа-яЁё])", re.IGNORECASE)
@@ -112,11 +119,13 @@ class Outbox:
     # ---------- отправка ----------
     async def send_now(self, chat: dict[str, Any], text: str) -> str | None:
         """Одно сообщение сразу (без «печатает…»); ошибку отправки — наверх (её надо показать тому, кто просил)."""
+        _use_chat(chat)
         return await self._send_text(chat, text, 0)
 
     async def _send_text(self, chat: dict[str, Any], text: str, delay_ms: int,
                          quoted: Incoming | None = None, people: list[Person] | None = None,
                          prefer_lid: bool = False) -> str | None:
+        _use_chat(chat)
         if not await self.limiter.acquire(chat["jid"], max_wait=120.0):
             log.warning("rate limit: пропускаю сообщение в %s", mask_phone(chat["jid"]))
             return None
@@ -133,6 +142,7 @@ class Outbox:
         return wa_id
 
     async def _send_sticker(self, chat: dict[str, Any], mood: str) -> bool:
+        _use_chat(chat)
         picked = await self.stickers.pick(chat["jid"], mood)
         if not picked:
             return False
@@ -149,6 +159,7 @@ class Outbox:
     async def send_media(self, chat: dict[str, Any], file: Any, caption: str = "",
                          quoted: Incoming | None = None, history: str | None = None) -> str | None:
         """Файл (MediaFile): стикер, картинка, видео, документ. quoted — ответом на это сообщение."""
+        _use_chat(chat)
         if not await self.limiter.acquire(chat["jid"], max_wait=120.0):
             log.warning("rate limit: пропускаю файл в %s", mask_phone(chat["jid"]))
             return None
@@ -184,6 +195,7 @@ class Outbox:
         return wa_id
 
     async def send_poll(self, chat: dict[str, Any], question: str, options: list[str], multiple: bool) -> str | None:
+        _use_chat(chat)
         if not await self.limiter.acquire(chat["jid"]):
             return None
         wa_id = await self.evo.send_poll(chat["jid"], question, options, multiple=multiple,
@@ -202,6 +214,7 @@ class Outbox:
                             quote_first: bool, people: list[Person], already_typing_s: float = 0.0,
                             humanize: bool = True, prefer_lid: bool = False) -> int:
         """Отправить ответ модели. Возвращает число отправленных сообщений."""
+        _use_chat(chat)
         sent = 0
         first_text = True
         protect = {self.s.bot_name} | {p.name for p in people} | {p.push_name for p in people if p.push_name}
@@ -242,6 +255,7 @@ class Outbox:
     async def send_result(self, chat: dict[str, Any], res: CasinoResult, *, reply_to: Incoming | None = None,
                           quote: bool = False) -> None:
         """Готовые строки (казино, команды) — без опечаток, но с паузами."""
+        _use_chat(chat)
         for i, line in enumerate(res.lines):
             delay = typing_ms(line, self.rng, self.s.typing_chars_per_sec * 1.5)
             if i == 1 and res.pause_after_first and self.s.typing_chars_per_sec > 0:

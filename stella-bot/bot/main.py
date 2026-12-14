@@ -111,7 +111,9 @@ def create_app(s: Settings = settings, brain: Brain | None = None) -> FastAPI:
             if not s.webhook_secret:
                 logging.getLogger("stella").warning("WEBHOOK_SECRET не задан — вебхук без проверки!")
             db = DB(s.database_url)
-            evo = Evolution(s.evolution_url, s.evolution_api_key, s.evolution_instance)
+            from .multiwa import MultiEvolution
+
+            evo = MultiEvolution(s.evolution_url, s.evolution_api_key, s.evolution_instance)  # несколько номеров
             if s.telegram_bot_token:  # та же Стелла и в Telegram: отправка — туда, откуда чат
                 from .telegram import Messenger, Telegram
 

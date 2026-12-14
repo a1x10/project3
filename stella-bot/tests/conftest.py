@@ -101,8 +101,14 @@ class FakeEvolution:
     async def fetch_instances(self):
         return [{"name": "stella", "ownerJid": BOT, "connectionStatus": "open"}]
 
-    async def create_instance(self):
+    async def create_instance(self, number=None):
         return {}
+
+    async def find_own_instance(self):
+        return None
+
+    async def delete_instance(self):
+        self.calls.append(("delete_instance", None))
 
     async def set_webhook(self, url, secret):
         return {}
