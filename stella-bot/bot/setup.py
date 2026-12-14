@@ -152,7 +152,7 @@ async def main() -> int:
     try:
         if await evo.find_own_instance() is None:
             await evo.create_instance()
-            print(f"создан инстанс «{settings.evolution_instance}»")
+            print(f"создан инстанс «{args.instance or settings.evolution_instance}»")
         await evo.set_webhook(settings.webhook_url, settings.webhook_secret)
         state = await evo.connection_state()
         print(f"состояние: {state}")

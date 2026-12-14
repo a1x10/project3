@@ -25,6 +25,12 @@ def use(instance: str | None) -> None:
         CURRENT.set(instance)
 
 
+def is_extra_name(main: str, name: str) -> bool:
+    """Имя дополнительного номера: основной + число (stella2, stella3…) — так их называет панель."""
+    rest = name[len(main):] if main and name.startswith(main) else ""
+    return rest.isdigit() and int(rest) >= 2
+
+
 def current() -> str:
     return CURRENT.get()
 
