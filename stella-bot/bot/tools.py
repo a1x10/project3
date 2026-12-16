@@ -57,6 +57,7 @@ class ToolContext:
     replied: int = 0
     cartoon_queued: bool = False
     html_queued: bool = False
+    tiktok_queued: bool = False
     # фото/стикер, из которого можно сделать мем: (key, message) для скачивания
     quoted_media: tuple[dict[str, Any], dict[str, Any] | None] | None = None
     # присланные или процитированные файлы и фото (key, message, имя, mime) — для песочницы
@@ -419,6 +420,29 @@ def build_tools(db: DB, casino: Casino, settings: Settings, ctx: ToolContext) ->
         from .media_tools import build_media_tools
 
         specs += build_media_tools(db, settings, ctx)
+    if getattr(settings, "tiktok_enabled", False) and ctx.actions is not None and hasattr(ctx.actions, "send_tiktok"):
+        async def show_tiktok(args: dict[str, Any]) -> str:
+            if ctx.tiktok_queued:
+                raise ToolError("один тикток за ответ — ещё пришлю, если напишут «ещё»")
+            ctx.tiktok_queued = True
+            topic = str(args.get("topic") or "").strip().lstrip("#")[:50]
+            actions = ctx.actions
+
+            async def send() -> None:
+                await actions.send_tiktok(topic)  # type: ignore[union-attr]
+
+            ctx.after.append(send)
+            return ("тикток (видео прямо в чат) придёт сразу после твоего сообщения. Ты его ещё не видела — "
+                    "не описывай, что в нём; скажи коротко, например «лови»")
+
+        specs.append(ToolSpec(
+            "show_tiktok",
+            "Прислать в чат ролик из TikTok — видео прямо в WhatsApp, без ссылки. Когда просят показать тикток, "
+            "видосик, смешное видео про что-то. topic — тема одним-двумя словами, как хэштег (котики, футбол, "
+            "мемы); пусто — популярное. Следующий ролик люди получают словом «ещё».",
+            {"type": "object", "properties": {"topic": {"type": "string"}}},
+            show_tiktok,
+        ))
     from .reader import build_reader_tools
     from .reminders import build_reminder_tools
 

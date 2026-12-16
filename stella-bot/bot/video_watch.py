@@ -18,7 +18,7 @@ from .keys import base_url_of
 
 log = logging.getLogger("stella.video_watch")
 
-DEFAULT_MODEL = "bytedance-seed/seed-2-1-turbo"
+DEFAULT_MODEL = "google/gemini-3.5-flash-lite"
 SEND_AS_IS = 8 * 1024 * 1024  # до стольких — отправляем как есть, больше — ужимаем
 MAX_SEND = 18 * 1024 * 1024
 MAX_SECONDS = 180

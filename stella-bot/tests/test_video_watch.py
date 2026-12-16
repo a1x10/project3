@@ -19,9 +19,9 @@ async def test_describe_sends_video_part():
                                          "usage": {"cost": 0.004}})
 
     text, cost = await video_watch.describe(b"\x00\x00\x00\x18ftypmp42", "video/mp4", "что там", store,
-                                            "bytedance-seed/seed-2-1-turbo", transport=httpx.MockTransport(handler))
+                                            "google/gemini-3.5-flash-lite", transport=httpx.MockTransport(handler))
     assert text == "кот прыгает в коробку" and cost == 0.004
-    assert seen["model"] == "bytedance-seed/seed-2-1-turbo"
+    assert seen["model"] == "google/gemini-3.5-flash-lite"
     part = seen["messages"][1]["content"][1]
     assert part["type"] == "video_url" and part["video_url"]["url"].startswith("data:video/mp4;base64,")
     assert "что там" in seen["messages"][1]["content"][0]["text"]
@@ -47,7 +47,7 @@ async def test_sent_video_is_watched_and_retold(brain, monkeypatch):
         msg = {"videoMessage": {"caption": "стелла глянь", "mimetype": "video/mp4", "seconds": 7}}
         await brain.handle_payload(upsert(chat=VASYA, sender=VASYA, message=msg, message_type="videoMessage"))
         await settle(brain)
-        assert calls and calls[0][0] == "bytedance-seed/seed-2-1-turbo" and "глянь" in calls[0][1]
+        assert calls and calls[0][0] == "google/gemini-3.5-flash-lite" and "глянь" in calls[0][1]
         assert "кот прыгает в коробку" in brain.llm.calls[-1]["prompt"]
     finally:
         STORE.keys = []

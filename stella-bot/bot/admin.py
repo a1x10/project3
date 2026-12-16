@@ -242,7 +242,7 @@ EDITABLE: list[dict[str, Any]] = [
              "messages_api — платный баланс Anthropic"},
     {"key": "alt_model", "label": "Модель OpenRouter", "type": "text",
      "max_len": 120,
-     "hint": "пусто — ~deepseek/deepseek-flash-latest (DeepSeek Flash, дёшево); можно любую с openrouter.ai/models"},
+     "hint": "пусто — google/gemini-3.5-flash-lite (быстро, дёшево, видит фото и видео); можно любую с openrouter.ai/models"},
     {"key": "llm_backend_after", "label": "После окончания бонусных кредитов", "type": "select",
      "options": ["openrouter", "off", "messages_api"],
      "hint": "openrouter — дальше по ключу OpenRouter; off — выключить модель (команды и казино работают); "
@@ -281,7 +281,10 @@ EDITABLE: list[dict[str, Any]] = [
     {"key": "video_watch_enabled", "label": "Смотрит присланные видео (отдельной моделью)", "type": "bool",
      "hint": "видео смотрит модель ниже и пересказывает, а отвечает Стелла своей обычной моделью"},
     {"key": "video_watch_model", "label": "Модель, которая смотрит видео (OpenRouter)", "type": "text", "max_len": 120,
-     "hint": "по умолчанию bytedance-seed/seed-2-1-turbo; нужна модель, которая принимает видео"},
+     "hint": "по умолчанию google/gemini-3.5-flash-lite; нужна модель, которая принимает видео"},
+    {"key": "tiktok_enabled", "label": "TikTok прямо в чате («тикток», «тикток про котов», «ещё»)", "type": "bool"},
+    {"key": "tiktok_per_day", "label": "Тиктоков на чат в сутки", "type": "number", "min": 0, "max": 1000,
+     "hint": "0 — без лимита; тебе и админам — всегда без лимита"},
     {"key": "my_style_enabled", "label": "Пишет в моём стиле («Мой стиль» ниже)", "type": "bool",
      "hint": "с дешёвыми моделями (DeepSeek) от чужих примеров может нести кашу — тогда выключи"},
     {"key": "style_examples_enabled", "label": "Подмешивать «Как общаются ребята» (словечки, примеры)", "type": "bool",
@@ -351,6 +354,29 @@ def coerce(desc: dict[str, Any], value: Any) -> Any:
             raise ValueError("нет такого варианта")
         return value
     return str(value)[:desc.get("max_len", 200)]
+
+
+MODEL_MIGRATION_KV = "migrated:gemini-3.5-flash-lite"
+
+
+async def migrate_model(brain: "Brain") -> bool:
+    """Один раз переводит бота на google/gemini-3.5-flash-lite (и чат, и просмотр видео) — даже если раньше
+    модель выбрали в панели. Дальше выбор в панели снова главнее. Без ключа OpenRouter ничего не трогает."""
+    from .keys import DEFAULT_MODEL, STORE as KEYS
+
+    if await brain.db.kv_get(MODEL_MIGRATION_KV) or not KEYS.has("openrouter"):
+        return False
+    row = await brain.db.kv_get(OVERRIDES_KV)
+    try:
+        saved = json.loads(row[0]) if row and row[0] else {}
+    except ValueError:
+        saved = {}
+    saved.update({"llm_backend": "openrouter", "llm_backend_after": "openrouter",
+                  "alt_model": DEFAULT_MODEL, "video_watch_model": DEFAULT_MODEL})
+    await brain.db.kv_set(OVERRIDES_KV, json.dumps(saved, ensure_ascii=False))
+    await brain.db.kv_set(MODEL_MIGRATION_KV, "1")
+    log.warning("модель переключена на %s (чат и просмотр видео)", DEFAULT_MODEL)
+    return True
 
 
 async def load_overrides(brain: "Brain") -> dict[str, Any]:

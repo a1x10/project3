@@ -51,7 +51,7 @@ async def test_keys_rotate_on_rate_limit_and_tools_work():
     reply = await llm.ask(system="ты Стелла", prompt="какая погода?",
                           tools=[ToolSpec("weather", "погода", {"type": "object", "properties": {}}, weather)])
     assert reply.text == "на улице +5" and called == [{"city": "Алматы"}]
-    assert seen[0][1]["model"] == "~deepseek/deepseek-flash-latest"  # модель Anthropic подменена моделью провайдера
+    assert seen[0][1]["model"] == "google/gemini-3.5-flash-lite"  # модель Anthropic подменена моделью провайдера
     assert a.id in store.cooldown and "лимит" in a.last_error
     # следующий запрос: ключ A на паузе — сразу B
     seen.clear()
@@ -99,7 +99,7 @@ def test_backend_for_providers(tmp_path):
     assert not s.anthropic_off()
     llm = SwitchingLLM(make_settings(tmp_path, llm_backend="openrouter"))
     backend, kind, _ = llm._backend()
-    assert kind == "openrouter" and backend.default_model == "~deepseek/deepseek-flash-latest"
+    assert kind == "openrouter" and backend.default_model == "google/gemini-3.5-flash-lite"
 
 
 async def test_panel_keys_flow(panel, brain, monkeypatch):  # noqa: F811
@@ -152,7 +152,7 @@ async def test_env_key_alias_and_old_backends(tmp_path):
         assert (await llm.ask(system="s", prompt="p")).text == "привет"
         assert seen[0] == ("~deepseek/deepseek-flash-latest", "Bearer sk-or-v1-" + "x" * 40)
         assert store.has("openrouter") and "x" * 40 not in json.dumps(store.public())
-        assert OpenAICompatLLM("openrouter", "auto", store).default_model == "~deepseek/deepseek-flash-latest"
+        assert OpenAICompatLLM("openrouter", "auto", store).default_model == "google/gemini-3.5-flash-lite"
     finally:
         ENV_KEYS["openrouter"] = ""
     s = make_settings(tmp_path, llm_backend="custom", alt_model="")  # убранные провайдеры — теперь OpenRouter

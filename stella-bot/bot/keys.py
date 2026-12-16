@@ -35,12 +35,12 @@ class Provider:
     hint: str
 
 
-DEFAULT_MODEL = "~deepseek/deepseek-flash-latest"  # «~…-latest» — всегда последняя модель DeepSeek Flash
+DEFAULT_MODEL = "google/gemini-3.5-flash-lite"  # быстрая и дешёвая, понимает картинки и видео
 
 PROVIDERS: dict[str, Provider] = {p.id: p for p in (
     Provider("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", DEFAULT_MODEL,
-             (DEFAULT_MODEL, "~deepseek/deepseek-pro-latest", "deepseek/deepseek-v4-flash", "openrouter/auto"),
-             "https://openrouter.ai/keys", "Сотни моделей по одному ключу; по умолчанию — DeepSeek Flash (дёшево)"),
+             (DEFAULT_MODEL, "~deepseek/deepseek-flash-latest", "~deepseek/deepseek-pro-latest", "deepseek/deepseek-v4-flash", "openrouter/auto"),
+             "https://openrouter.ai/keys", "Сотни моделей по одному ключу; по умолчанию — Gemini 3.5 Flash Lite (дёшево и быстро)"),
 )}
 
 # ключ из .env (OPENROUTER_API_KEY) — в базе не хранится, в панели только в маске; brain обновляет при старте

@@ -51,7 +51,7 @@ DEFAULT_LIMIT_MESSAGE = ("Вы достигли лимита сообщений 
 class Settings:
     # --- модель ---
     # openrouter — по ключу OpenRouter (панель «Ключи» или OPENROUTER_API_KEY), модель ALT_MODEL (по умолчанию
-    # ~deepseek/deepseek-flash-latest); agent_sdk / messages_api — Anthropic
+    # google/gemini-3.5-flash-lite); agent_sdk / messages_api — Anthropic
     llm_backend: str = field(default_factory=lambda: _str("LLM_BACKEND", "openrouter"))
     llm_model: str = field(default_factory=lambda: _str("LLM_MODEL", "claude-opus-5-5"))
     # high — умно и всё ещё быстро для чата; xhigh/max — ещё глубже, но ответ в чате может идти минуты
@@ -65,7 +65,7 @@ class Settings:
     # off — с этой даты модель выключена: ни одного запроса к Anthropic, свой баланс не тратится (команды,
     # казино, напоминания работают); messages_api — дальше работать за свой баланс API
     llm_backend_after: str = field(default_factory=lambda: _str("LLM_BACKEND_AFTER", "openrouter"))
-    # модель у OpenRouter; пусто — ~deepseek/deepseek-flash-latest
+    # модель у OpenRouter; пусто — google/gemini-3.5-flash-lite
     alt_model: str = field(default_factory=lambda: _str("ALT_MODEL"))
     openrouter_api_key: str = field(default_factory=lambda: _str("OPENROUTER_API_KEY"))
     # что она отвечает, когда к ней обращаются, а модель выключена (одному чату — не чаще раза в 6 часов)
@@ -163,7 +163,12 @@ class Settings:
     circles_enabled: bool = field(default_factory=lambda: _bool("CIRCLES_ENABLED", True))
     circles_per_day: int = field(default_factory=lambda: _int("CIRCLES_PER_DAY", 10))  # на чат; 0 — без лимита
     video_watch_enabled: bool = field(default_factory=lambda: _bool("VIDEO_WATCH_ENABLED", True))
-    video_watch_model: str = field(default_factory=lambda: _str("VIDEO_WATCH_MODEL", "bytedance-seed/seed-2-1-turbo"))
+    video_watch_model: str = field(default_factory=lambda: _str("VIDEO_WATCH_MODEL", "google/gemini-3.5-flash-lite"))
+    # TikTok прямо в чате: «тикток», «тикток про котов», «ещё» — ролик приходит видео, без ссылок
+    tiktok_enabled: bool = field(default_factory=lambda: _bool("TIKTOK_ENABLED", True))
+    tiktok_region: str = field(default_factory=lambda: _str("TIKTOK_REGION", "RU"))  # чьи тренды показывать
+    tiktok_per_day: int = field(default_factory=lambda: _int("TIKTOK_PER_DAY", 60))  # на чат; 0 — без лимита
+    tiktok_max_seconds: int = field(default_factory=lambda: _int("TIKTOK_MAX_SECONDS", 180))
     video_watch_max_mb: int = field(default_factory=lambda: _int("VIDEO_WATCH_MAX_MB", 64))
     # голосовые: понимает (faster-whisper) и может ответить голосом (piper) — всё на сервере, бесплатно.
     # base — легче (~0.3 ГБ памяти), small — точнее (~0.5–0.7 ГБ). Модели скачиваются при первом голосовом.
