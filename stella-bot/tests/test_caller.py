@@ -369,3 +369,20 @@ async def test_video_call_is_always_stella_and_room_reacts(page, tmp_path, monke
     await c.tick()
     assert asked == ["stella"]  # на видео — всегда Стелла, даже если в голосовых выбран Марк
     assert await page.evaluate("window.acts") == ["greet", "tour", "penguin"]
+
+
+async def test_new_key_means_new_agent(tmp_path):
+    import httpx
+
+    n = {"created": 0}
+
+    def handler(req):
+        n["created"] += 1
+        return httpx.Response(200, json={"agent_id": f"ag{n['created']}"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        assert await caller.ensure_agent(http, "old-key", Path(tmp_path)) == "ag1"
+        assert await caller.ensure_agent(http, "old-key", Path(tmp_path)) == "ag1"
+        assert await caller.ensure_agent(http, "new-key", Path(tmp_path)) == "ag2"  # другой аккаунт ElevenLabs
+        caller.forget_agent(Path(tmp_path), "stella")
+        assert await caller.ensure_agent(http, "new-key", Path(tmp_path)) == "ag3"

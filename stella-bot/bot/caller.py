@@ -144,7 +144,9 @@ async def ensure_agent(http: httpx.AsyncClient, key: str, data_dir: Path, person
     import hashlib
 
     prompt_hash = hashlib.sha256(p["prompt"].encode()).hexdigest()[:12]
-    if isinstance(mine, dict) and mine.get("id") and mine.get("voice") == voice and mine.get("prompt") == prompt_hash:
+    key_hash = hashlib.sha256(key.encode()).hexdigest()[:12]  # новый ключ — другой аккаунт: старых агентов там нет
+    if (isinstance(mine, dict) and mine.get("id") and mine.get("voice") == voice and mine.get("prompt") == prompt_hash
+            and mine.get("key", key_hash) == key_hash):
         return str(mine["id"])
     body = {
         "name": p["name"],
@@ -166,10 +168,21 @@ async def ensure_agent(http: httpx.AsyncClient, key: str, data_dir: Path, person
     if not agent:
         raise RuntimeError("ElevenLabs не вернул agent_id")
     agents = {k: v for k, v in agents.items() if k in PERSONAS}  # старый формат {"agent_id": …} — выкидываем
-    agents[persona] = {"id": agent, "voice": voice, "prompt": prompt_hash}
+    agents[persona] = {"id": agent, "voice": voice, "prompt": prompt_hash, "key": key_hash}
     saved.write_text(json.dumps(agents))
     log.warning("звонки: создан голосовой агент ElevenLabs %s (%s)", agent, persona)
     return agent
+
+
+def forget_agent(data_dir: Path, persona: str) -> None:
+    """Агента удалили или ключ от другого аккаунта — забыть, чтобы создать нового."""
+    saved = data_dir / "agent.json"
+    try:
+        agents = json.loads(saved.read_text())
+    except (OSError, ValueError):
+        return
+    if isinstance(agents, dict) and agents.pop(persona, None) is not None:
+        saved.write_text(json.dumps(agents))
 
 
 async def signed_url(http: httpx.AsyncClient, key: str, agent_id: str) -> str:
@@ -764,7 +777,15 @@ class Caller:
                 log.warning("звонки: %s, отвечает %s", "видеозвонок" if video else "голосовой звонок",
                             {"mark": "Марк", "minion": "Миньон"}.get(persona, "Стелла"))
                 agent = await ensure_agent(http, self.key, self.data_dir, persona)
-                url = await signed_url(http, self.key, agent)
+                try:
+                    url = await signed_url(http, self.key, agent)
+                except RuntimeError as exc:
+                    if "(404)" not in str(exc) or (persona == "stella" and env("ELEVENLABS_AGENT_ID")):
+                        raise
+                    log.warning("звонки: агента %s нет в аккаунте ElevenLabs (сменили ключ?) — создаю заново", agent)
+                    forget_agent(self.data_dir, persona)
+                    agent = await ensure_agent(http, self.key, self.data_dir, persona)
+                    url = await signed_url(http, self.key, agent)
             if video:
                 await phone.room("greet")  # встаёт, подходит к камере, машет: «о, ты тут»
 
