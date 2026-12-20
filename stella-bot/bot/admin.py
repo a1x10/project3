@@ -974,7 +974,13 @@ def build_router(get_brain: Callable[[Request], "Brain"]) -> APIRouter:
     async def _caller(request: Request, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         brain = get_brain(request)
         headers = {"X-Caller-Token": brain.s.webhook_secret} if brain.s.webhook_secret else {}
-        base = brain.s.prank_caller_url if request.query_params.get("line") == "prankline" else brain.s.caller_url
+        line = request.query_params.get("line") or ""
+        if line == "prankline":
+            base = brain.s.prank_caller_url
+        elif line in ("tgcalls", "prankline2", "prankline3"):
+            base = f"http://{line}:8090"  # своя служба в docker compose
+        else:
+            base = brain.s.caller_url
         try:
             async with httpx.AsyncClient(timeout=20) as http:
                 resp = await http.request(method, f"{base.rstrip('/')}{path}", json=body, headers=headers)
@@ -990,7 +996,7 @@ def build_router(get_brain: Callable[[Request], "Brain"]) -> APIRouter:
 
     @router.post("/calls/enable")
     async def calls_enable(request: Request, body: dict[str, Any], _: str = Depends(require_session)) -> dict[str, Any]:
-        if request.query_params.get("line") == "prankline":
+        if request.query_params.get("line"):  # не основная линия: только её включатель
             return await _caller(request, "POST", "/enable", {"on": bool(body.get("on"))})
         log.warning("панель: звонки %s", "включены" if body.get("on") else "выключены")
         brain = get_brain(request)
@@ -1009,6 +1015,14 @@ def build_router(get_brain: Callable[[Request], "Brain"]) -> APIRouter:
     @router.post("/calls/reload")
     async def calls_reload(request: Request, _: str = Depends(require_session)) -> dict[str, Any]:
         return await _caller(request, "POST", "/reload")
+
+    @router.post("/calls/password")
+    async def calls_password(request: Request, body: dict[str, Any], _: str = Depends(require_session)) -> dict[str, Any]:
+        """Облачный пароль Telegram для входа звонков — сразу в браузер службы, нигде не сохраняется."""
+        pw = str(body.get("password") or "")
+        if not pw or len(pw) > 256:
+            raise HTTPException(400, detail="нет пароля")
+        return await _caller(request, "POST", "/password", {"password": pw})
 
     # ---------- «Мой стиль»: QR → его сообщения → портрет манеры ----------
     @router.get("/mystyle")

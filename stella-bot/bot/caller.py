@@ -64,7 +64,10 @@ FIND_BUTTON_JS = """(pattern) => {
   const re = new RegExp(pattern, 'i');
   const els = document.querySelectorAll('button,[role="button"],[aria-label],[title]');
   for (const el of els) {
-    for (const label of [el.getAttribute('aria-label'), el.getAttribute('title'), el.innerText]) {
+    const own = [el.getAttribute('aria-label'), el.getAttribute('title'), el.innerText];
+    // Telegram: у круглой кнопки звонка подпись лежит рядом («Accept» под кнопкой), а не в самой кнопке
+    if (!own.some(t => (t || '').trim()) && el.parentElement) own.push(el.parentElement.innerText);
+    for (const label of own) {
       const t = (label || '').trim();
       if (!t || t.length > 40 || !re.test(t)) continue;
       const r = el.getBoundingClientRect();
@@ -76,6 +79,11 @@ FIND_BUTTON_JS = """(pattern) => {
 READY_JS = """() => !!document.querySelector('#pane-side,[aria-label="Chat list"],[aria-label="Список чатов"],'
   + '[data-testid="chat-list"],[aria-label="Чаты"],[aria-label="Chats"]')"""
 QR_SELECTOR = "canvas[aria-label], div[data-ref] canvas, canvas"
+# Telegram Web (web.telegram.org/a): список чатов, QR входа и поле облачного пароля (двухэтапная проверка)
+TG_URL = "https://web.telegram.org/a/"
+TG_READY_JS = """() => !!document.querySelector('#LeftColumn .chat-list, #LeftColumn-main, .chat-list')"""
+TG_QR_SELECTOR = "#auth-qr-form .qr-container, .qr-container"
+TG_PASSWORD = "#sign-in-password, input[type=password]"
 
 VOICE_PROMPT = """Ты — Стелла, девушка-подросток с характером. Тебе звонят в WhatsApp, и ты говоришь голосом.
 Говори по-русски, коротко и живо, как в обычном телефонном разговоре: одна-две фразы, без списков и длинных
@@ -323,9 +331,10 @@ async def bridge(url: str, audio: Any, stop: asyncio.Event, *, max_seconds: floa
 class Phone:
     """WhatsApp Web: главное окно и окна звонков (звонок может открыться отдельным окном браузера)."""
 
-    def __init__(self, page: Any, context: Any = None):
+    def __init__(self, page: Any, context: Any = None, app: str = "whatsapp"):
         self.page = page
         self.context = context
+        self.app = app  # whatsapp | telegram
 
     def pages(self) -> list[Any]:
         pages = [p for p in (self.context.pages if self.context is not None else []) if not p.is_closed()]
@@ -358,7 +367,22 @@ class Phone:
         return str(found.get("label") or "")
 
     async def ready(self) -> bool:
-        return bool(await self.page.evaluate(READY_JS))
+        return bool(await self.page.evaluate(TG_READY_JS if self.app == "telegram" else READY_JS))
+
+    async def needs_password(self) -> bool:
+        """Telegram просит облачный пароль (двухэтапная проверка) после QR."""
+        if self.app != "telegram":
+            return False
+        try:
+            loc = self.page.locator(TG_PASSWORD).first
+            return await loc.count() > 0 and await loc.is_visible()
+        except Exception:
+            return False
+
+    async def type_password(self, password: str) -> None:
+        loc = self.page.locator(TG_PASSWORD).first
+        await loc.fill(password)
+        await loc.press("Enter")
 
     async def room(self, name: str) -> bool:
         """Сказать Стелле в видеокомнате, что делать (tour, penguin, fall…). True — если комната есть."""
@@ -456,7 +480,7 @@ class Phone:
         return await self.find(IN_CALL) is not None
 
     async def qr_png(self) -> bytes | None:
-        loc = self.page.locator(QR_SELECTOR).first
+        loc = self.page.locator(TG_QR_SELECTOR if self.app == "telegram" else QR_SELECTOR).first
         try:
             if await loc.count() == 0 or not await loc.is_visible():
                 return None
@@ -533,11 +557,17 @@ class Caller:
         if not ringing and await phone.find(ACCEPT) is not None and time.monotonic() - self._hinted > 30:
             self._hinted = time.monotonic()
             log.warning("звонки: вижу «Принять», но нет «Отклонить» — кнопки: %s", await phone.buttons())
+        tg = phone.app == "telegram"
         if not ringing and not await phone.ready():
-            self._set("need_qr" if await phone.qr_png() else "starting",
-                      "отсканируй QR-код номером Стеллы" if await phone.qr_png() else "WhatsApp Web загружается")
+            if await phone.needs_password():
+                self._set("need_password", "Telegram просит облачный пароль — введи его в панели")
+            elif await phone.qr_png():
+                self._set("need_qr", "отсканируй QR в Telegram: Настройки → Устройства → Подключить устройство"
+                          if tg else "отсканируй QR-код номером Стеллы")
+            else:
+                self._set("starting", "Telegram Web загружается" if tg else "WhatsApp Web загружается")
             return
-        if not ringing and self.enabled and await self.prank_tick():
+        if not ringing and self.enabled and not tg and await self.prank_tick():
             return
         if not ringing:
             self._set("ready" if self.enabled else "off", "жду звонков" if self.enabled else "звонки выключены")
@@ -1000,6 +1030,18 @@ def make_app(caller: Caller) -> Any:
         caller.set_enabled(bool(body.get("on")))
         return caller.status()
 
+    @app.post("/password")
+    async def password(body: dict[str, Any], x_caller_token: str | None = Header(None)) -> dict[str, Any]:
+        """Облачный пароль Telegram при входе: вводим в поле и сразу забываем (не храним и не пишем в лог)."""
+        check(x_caller_token)
+        pw = str(body.get("password") or "")
+        if caller.phone is None or not pw or len(pw) > 256:
+            raise HTTPException(400, "нет пароля")
+        if not await caller.phone.needs_password():
+            raise HTTPException(409, "пароль сейчас не спрашивают")
+        await caller.phone.type_password(pw)
+        return caller.status()
+
     @app.post("/reload")
     async def reload(x_caller_token: str | None = Header(None)) -> dict[str, Any]:
         check(x_caller_token)
@@ -1016,6 +1058,7 @@ async def main() -> None:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     line = env("CALLER_LINE", "caller")  # caller — Стелла; prankline — второй номер только для пранков
+    app = env("CALLER_APP") or ("telegram" if line.startswith("tg") else "whatsapp")  # tgcalls — звонки в Telegram
     data = Path(env("DATA_DIR", "data")) / line
     caller = Caller(data, key=env("ELEVENLABS_API_KEY"), max_minutes=float(env("CALL_MAX_MINUTES", "10") or 10),
                     max_per_day=int(env("CALL_MAX_PER_DAY", "30") or 30), prank_only=line.startswith("prankline"))
@@ -1044,9 +1087,10 @@ async def main() -> None:
         caller.room_ready = False if caller.prank_only else await install_room(ctx, data)
         ctx.on("page", lambda p: log.warning("звонки: открылось новое окно браузера %s", p.url))
         page = ctx.pages[0] if ctx.pages else await ctx.new_page()
-        await page.goto("https://web.whatsapp.com/", wait_until="domcontentloaded", timeout=120000)
-        caller.phone = Phone(page, ctx)
-        log.warning("звонки: WhatsApp Web открыт, жду вход по QR или звонков")
+        tg = app == "telegram"
+        await page.goto(TG_URL if tg else "https://web.whatsapp.com/", wait_until="domcontentloaded", timeout=120000)
+        caller.phone = Phone(page, ctx, app)
+        log.warning("звонки: %s открыт, жду вход по QR или звонков", "Telegram Web" if tg else "WhatsApp Web")
         while not serve.done():
             try:
                 await caller.tick()

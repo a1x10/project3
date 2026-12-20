@@ -386,3 +386,47 @@ async def test_new_key_means_new_agent(tmp_path):
         assert await caller.ensure_agent(http, "new-key", Path(tmp_path)) == "ag2"  # другой аккаунт ElevenLabs
         caller.forget_agent(Path(tmp_path), "stella")
         assert await caller.ensure_agent(http, "new-key", Path(tmp_path)) == "ag3"
+
+
+FAKE_TG = """<html><body>
+<div id="LeftColumn"><div class="chat-list">чаты</div></div>
+<div id="call"></div>
+<script>
+function ring() {
+  document.getElementById('call').innerHTML =
+    '<div class="PhoneCallButton"><button class="decline"><i></i></button><div class="button-text">Decline</div></div>' +
+    '<div class="PhoneCallButton"><button class="accept" onclick="answer()"><i></i></button><div class="button-text">Accept</div></div>';
+}
+function answer() {
+  window.accepted = true;
+  document.getElementById('call').innerHTML =
+    '<div class="PhoneCallButton"><button onclick="window.ended=true;this.parentElement.remove()"><i></i></button>' +
+    '<div class="button-text">End Call</div></div>';
+}
+</script>
+</body></html>"""
+
+
+async def test_telegram_buttons_with_labels_beside(page, tmp_path):
+    await page.set_content(FAKE_TG)
+    phone = caller.Phone(page, app="telegram")
+    assert await phone.ready() and not await phone.ringing()
+    await page.evaluate("ring()")
+    assert await phone.ringing()
+    await phone.click(caller.ACCEPT)
+    assert await page.evaluate("window.accepted") and await phone.in_call()
+    await phone.click(caller.END)
+    assert await page.evaluate("window.ended")
+
+
+async def test_telegram_password_screen(page, tmp_path):
+    await page.set_content('<form><input id="sign-in-password" type="password"></form>'
+                           '<script>document.querySelector("form").onsubmit=e=>{e.preventDefault();'
+                           'window.pw=document.querySelector("input").value}</script>')
+    phone = caller.Phone(page, app="telegram")
+    c = caller.Caller(Path(tmp_path), key="k")
+    c.phone = phone
+    await c.tick()
+    assert c.state == "need_password"
+    await phone.type_password("secret")
+    assert await page.evaluate("window.pw") == "secret"
