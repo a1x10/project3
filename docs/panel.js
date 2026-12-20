@@ -502,7 +502,7 @@
     else if (name === "chats") { if (S.chat) loadMessages(); else loadChats(); }
     else if (name === "people") loadPeopleTab();
     else if (name === "keys") loadKeys(false);
-    else if (name === "settings") { if (!S.settingsDirty) loadSettings(); loadStyle(); loadMyStyle(); loadCalls(); loadPrankLine(); loadWhatsApp(); }
+    else if (name === "settings") { if (!S.settingsDirty) loadSettings(); loadStyle(); loadMyStyle(); loadCalls(); loadPrankLine(); loadTgCalls(); loadWhatsApp(); }
     else if (name === "log") loadLog(false);
   }
   function onTabKey(e) {
@@ -1392,6 +1392,57 @@
     setKids(box, ...kids);
     clearTimeout(S.prankTimer);
     if (S.tab === "settings" && ["need_qr", "starting", "in_call"].includes(state)) S.prankTimer = setTimeout(() => loadPrankLine(), 10000);
+  }
+  // ---------- звонки в Telegram: Стелла берёт трубку в Telegram (служба tgcalls) ----------
+  async function loadTgCalls(shot) {
+    const box = $("tg-body");
+    if (!box) return;
+    let r;
+    try {
+      r = await api("GET", "/calls?line=tgcalls");
+    } catch (e) {
+      if (e.handled) return;
+      showError(e); return;
+    }
+    const state = String(r.state || "not_running");
+    const kids = [h("h3", { class: "card-title", text: "Звонки в Telegram" }),
+      h("p", { class: "muted small", text: "Стелла берёт трубку, когда ей звонят в Telegram, и говорит тем же голосом, что и в WhatsApp." }),
+      h("p", { class: state === "error" ? "small bad-text" : "small", text: "Состояние: " + (CALL_STATES[state] || (state === "need_password" ? "нужен облачный пароль" : state)) + (r.detail ? " — " + valueText(r.detail) : "") })];
+    if (state === "not_running") {
+      kids.push(h("p", { class: "muted small", text: "Запусти на сервере: docker compose --profile calls up -d tgcalls" }));
+    } else {
+      if (typeof r.qr === "string" && r.qr.startsWith("data:image/")) {
+        kids.push(h("p", { class: "small", text: "Отсканируй аккаунтом Стеллы: Telegram → Настройки → Устройства → Подключить устройство" }));
+        kids.push(h("img", { src: r.qr, alt: "QR-код входа в Telegram", class: "ms-qr" }));
+      }
+      if (state === "need_password") {
+        const inp = h("input", { type: "password", class: "input", placeholder: "облачный пароль Telegram", autocomplete: "off" });
+        const go = h("button", { type: "button", class: "btn", text: "Войти" });
+        go.addEventListener("click", () => busy(go, async () => {
+          const pw = inp.value; inp.value = "";
+          await api("POST", "/calls/password?line=tgcalls", { password: pw });
+          toast("Пароль отправлен"); await loadTgCalls();
+        }));
+        kids.push(h("div", { class: "btn-row" }, [inp, go]));
+      }
+      const on = r.enabled !== false;
+      const toggle = h("button", { type: "button", class: "btn ghost", text: on ? "Выключить звонки в Telegram" : "Включить звонки в Telegram" });
+      toggle.addEventListener("click", () => busy(toggle, async () => { await api("POST", "/calls/enable?line=tgcalls", { on: !on }); await loadTgCalls(); }));
+      const recent = Array.isArray(r.recent) ? r.recent.slice().reverse() : [];
+      for (const c of recent.slice(0, 5)) kids.push(h("p", { class: "small", text: `${valueText(c.at)} — ${Number(c.seconds) || 0} с — ${valueText(c.result)}` }));
+      const look = h("button", { type: "button", class: "btn ghost", text: "Скриншот браузера" });
+      look.addEventListener("click", () => busy(look, async () => {
+        const s = await api("GET", "/calls/screenshot?line=tgcalls");
+        await loadTgCalls(typeof s.png === "string" && s.png.startsWith("data:image/") ? s.png : null);
+      }));
+      const reload = h("button", { type: "button", class: "btn ghost", text: "Перезагрузить Telegram" });
+      reload.addEventListener("click", () => busy(reload, async () => { await api("POST", "/calls/reload?line=tgcalls"); toast("Перезагружаю"); await loadTgCalls(); }));
+      kids.push(h("div", { class: "btn-row" }, [toggle, look, reload]));
+      if (shot) kids.push(h("img", { src: shot, alt: "Что сейчас в браузере Telegram", class: "calls-shot" }));
+    }
+    setKids(box, ...kids);
+    clearTimeout(S.tgTimer);
+    if (S.tab === "settings" && ["need_qr", "need_password", "starting", "in_call"].includes(state)) S.tgTimer = setTimeout(() => loadTgCalls(), 10000);
   }
   // ---------- номера WhatsApp Стеллы: вход по QR, добавить ещё номер, отвязать ----------
   async function loadWhatsApp(qrFor, fresh) {
