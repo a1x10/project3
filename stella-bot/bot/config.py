@@ -68,6 +68,7 @@ class Settings:
     # модель у OpenRouter; пусто — google/gemini-3.5-flash-lite
     alt_model: str = field(default_factory=lambda: _str("ALT_MODEL"))
     openrouter_api_key: str = field(default_factory=lambda: _str("OPENROUTER_API_KEY"))
+    deploy_api_key: str = field(default_factory=lambda: _str("DEPLOY_API_KEY"))
     # что она отвечает, когда к ней обращаются, а модель выключена (одному чату — не чаще раза в 6 часов)
     model_off_message: str = field(default_factory=lambda: _str("MODEL_OFF_MESSAGE", "Я пока на паузе 🙏"))
     llm_model_after: str = field(default_factory=lambda: _str("LLM_MODEL_AFTER", "claude-opus-5-5"))
@@ -328,8 +329,15 @@ class Settings:
             kind, model = self.llm_backend_after, self.llm_model_after
         else:
             kind, model = self.llm_backend, self.llm_model
-        if kind not in ANTHROPIC_BACKENDS and kind != "off":  # OpenRouter (Groq, свой сервер и др. убраны — туда же)
-            kind, model = "openrouter", self.alt_model
+        if kind not in ANTHROPIC_BACKENDS and kind != "off":  # OpenRouter или DeepSeek (deploy.com)
+            from .keys import PROVIDERS
+
+            kind, model = (kind if kind in PROVIDERS else "openrouter"), self.alt_model
+            # у deploy.com одна модель — чужое имя (например, от OpenRouter) туда не шлём
+            if kind != "openrouter" and model not in PROVIDERS[kind].models:
+                model = PROVIDERS[kind].default_model
+            elif kind == "openrouter" and any(model in p.models for p in PROVIDERS.values() if p.id != kind):
+                model = ""  # модель другого провайдера OpenRouter не знает — берём его модель по умолчанию
         return kind, model
 
     def model_off(self, today: date | None = None) -> bool:

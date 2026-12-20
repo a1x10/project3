@@ -353,6 +353,7 @@ class Brain:
         from .keys import ENV_KEYS
 
         ENV_KEYS["openrouter"] = self.s.openrouter_api_key.strip()
+        ENV_KEYS["deploy"] = getattr(self.s, "deploy_api_key", "").strip()
 
     def _make_voice(self) -> None:
         """Создаёт распознавание и озвучку; при смене модели в панели старая выгружается из памяти."""

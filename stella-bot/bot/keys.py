@@ -36,15 +36,19 @@ class Provider:
 
 
 DEFAULT_MODEL = "google/gemini-3.5-flash-lite"  # быстрая и дешёвая, понимает картинки и видео
+DEPLOY_MODEL = "deepseek-ai/deepseek-v4.1-flash-1214"
 
 PROVIDERS: dict[str, Provider] = {p.id: p for p in (
     Provider("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", DEFAULT_MODEL,
              (DEFAULT_MODEL, "~deepseek/deepseek-flash-latest", "~deepseek/deepseek-pro-latest", "deepseek/deepseek-v4-flash", "openrouter/auto"),
              "https://openrouter.ai/keys", "Сотни моделей по одному ключу; по умолчанию — Gemini 3.5 Flash Lite (дёшево и быстро)"),
+    Provider("deploy", "DeepSeek V4.1 (deploy.com)", "https://api-sf1-cdn.deploy.com/api/v1", DEPLOY_MODEL,
+             (DEPLOY_MODEL,), "",
+             "DeepSeek V4.1 Flash по своему ключу; фото и видео не видит — их по-прежнему смотрит OpenRouter"),
 )}
 
-# ключ из .env (OPENROUTER_API_KEY) — в базе не хранится, в панели только в маске; brain обновляет при старте
-ENV_KEYS: dict[str, str] = {"openrouter": ""}
+# ключ из .env (OPENROUTER_API_KEY, DEPLOY_API_KEY) — в базе не хранится, в панели только в маске; brain обновляет при старте
+ENV_KEYS: dict[str, str] = {"openrouter": "", "deploy": ""}
 
 
 def base_url_of(provider: str) -> str:

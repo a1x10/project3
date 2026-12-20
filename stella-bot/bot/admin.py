@@ -231,20 +231,20 @@ def install_ring_log() -> None:
 
 # ---------- настройки, которые можно менять из панели ----------
 MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
-BACKENDS = ["openrouter", "agent_sdk", "messages_api"]
+BACKENDS = ["openrouter", "deploy", "agent_sdk", "messages_api"]
 EDITABLE: list[dict[str, Any]] = [
     {"key": "llm_model", "label": "Модель", "type": "select", "options": MODELS,
      "hint": "Opus — самая умная (дороже Sonnet в 2 раза), Haiku — самая дешёвая"},
     {"key": "llm_effort", "label": "Сколько думать перед ответом", "type": "select",
      "options": ["low", "medium", "high"], "hint": "low — быстро и коротко; high — дольше и дороже"},
     {"key": "llm_backend", "label": "Где работает модель сейчас", "type": "select", "options": BACKENDS,
-     "hint": "openrouter — по ключу OpenRouter (вкладка «Ключи»); agent_sdk — бонусные кредиты Anthropic; "
+     "hint": "openrouter — по ключу OpenRouter (вкладка «Ключи»); deploy — DeepSeek V4.1 Flash по ключу deploy.com; agent_sdk — бонусные кредиты Anthropic; "
              "messages_api — платный баланс Anthropic"},
     {"key": "alt_model", "label": "Модель OpenRouter", "type": "text",
      "max_len": 120,
      "hint": "пусто — google/gemini-3.5-flash-lite (быстро, дёшево, видит фото и видео); можно любую с openrouter.ai/models"},
     {"key": "llm_backend_after", "label": "После окончания бонусных кредитов", "type": "select",
-     "options": ["openrouter", "off", "messages_api"],
+     "options": ["openrouter", "deploy", "off", "messages_api"],
      "hint": "openrouter — дальше по ключу OpenRouter; off — выключить модель (команды и казино работают); "
              "messages_api — за твой баланс Anthropic"},
     {"key": "llm_model_after", "label": "Модель после окончания бонусных кредитов", "type": "select",

@@ -235,6 +235,18 @@ async def check_key(provider: str, key: str, transport: httpx.AsyncBaseTransport
             resp = await http.get(f"{base_url_of(provider)}/models", headers={"Authorization": f"Bearer {key}"})
     except httpx.HTTPError as exc:
         return False, f"нет связи с {p.name} ({type(exc).__name__})", []
+    if resp.status_code in (404, 405):  # списка моделей нет (deploy.com) — пробуем коротенький запрос
+        try:
+            async with httpx.AsyncClient(timeout=30, transport=transport) as http:
+                resp = await http.post(f"{base_url_of(provider)}/chat/completions",
+                                       headers={"Authorization": f"Bearer {key}"},
+                                       json={"model": p.default_model, "max_tokens": 1,
+                                             "messages": [{"role": "user", "content": "hi"}]})
+        except httpx.HTTPError as exc:
+            return False, f"нет связи с {p.name} ({type(exc).__name__})", []
+        if resp.status_code != 200:
+            return False, f"{p.name} не принял ключ — {_error_text(resp)}", []
+        return True, "ключ работает", []
     if resp.status_code != 200:
         return False, f"{p.name} не принял ключ — {_error_text(resp)}", []
     try:

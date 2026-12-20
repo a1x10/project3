@@ -157,3 +157,39 @@ async def test_env_key_alias_and_old_backends(tmp_path):
         ENV_KEYS["openrouter"] = ""
     s = make_settings(tmp_path, llm_backend="custom", alt_model="")  # убранные провайдеры — теперь OpenRouter
     assert s.backend_for(s.local_today()) == ("openrouter", "")
+
+
+def test_deploy_provider_routing(tmp_path):
+    # DeepSeek V4.1 через deploy.com: свой бэкенд; чужая модель туда не уходит, и обратно — тоже
+    s = make_settings(tmp_path, llm_backend="deploy", alt_model="google/gemini-3.5-flash-lite")
+    assert s.backend_for(s.local_today()) == ("deploy", "deepseek-ai/deepseek-v4.1-flash-1214")
+    s = make_settings(tmp_path, llm_backend="openrouter", alt_model="deepseek-ai/deepseek-v4.1-flash-1214")
+    assert s.backend_for(s.local_today()) == ("openrouter", "")
+
+
+async def test_deploy_requests_go_to_deploy_with_its_key():
+    store = KeyStore()
+    await store.add("deploy", "k" * 24)
+    await store.add("openrouter", KEY_A)
+    seen = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append((str(req.url), req.headers["authorization"], json.loads(req.content)["model"]))
+        return httpx.Response(200, json=chat_reply("привет"))
+
+    llm = OpenAICompatLLM("deploy", "deepseek-ai/deepseek-v4.1-flash-1214", store,
+                          transport=httpx.MockTransport(handler))
+    assert (await llm.ask(system="s", prompt="п")).text == "привет"
+    assert seen == [("https://api-sf1-cdn.deploy.com/api/v1/chat/completions", "Bearer " + "k" * 24,
+                     "deepseek-ai/deepseek-v4.1-flash-1214")]
+
+
+async def test_check_key_without_models_list():
+    # у deploy.com нет /models — ключ проверяется коротким запросом
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/models"):
+            return httpx.Response(404)
+        return httpx.Response(200, json=chat_reply("h"))
+
+    ok, detail, _ = await check_key("deploy", "k" * 24, transport=httpx.MockTransport(handler))
+    assert ok and detail == "ключ работает"
