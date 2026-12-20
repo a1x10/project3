@@ -251,3 +251,34 @@ async def test_bot_sends_prank_result_and_recording(brain):
     assert any("запись проиграна целиком" in (m.get("text") or "") for m in brain.evo.sent)
     assert [m for m in brain.evo.sent if m["type"] == "voice"]
     assert not list(results.iterdir())  # отправленное — удалено
+
+
+@pytest.mark.parametrize("text", ["пранк @vasya_pupkin", "пранк t.me/vasya_pupkin", "стелла пранк https://t.me/vasya_pupkin"])
+async def test_prank_by_telegram_nick_goes_to_tg_line(brain, monkeypatch, text):
+    brain.s.calls_enabled = True
+    brain.evo.media = b"OggS-voice"
+    seen = []
+
+    async def alive(url):
+        seen.append(url)
+        return True
+
+    monkeypatch.setattr(type(brain), "_line_alive", staticmethod(alive))
+    await brain.handle_payload(voice_reply(text))
+    await settle(brain)
+    job = json.loads((Path(brain.s.data_dir) / "tgcalls" / "prank" / "job.json").read_text())
+    assert job["number"] == "@vasya_pupkin" and seen == ["http://tgcalls:8090"]
+
+
+async def test_prank_by_nick_when_tg_line_is_down(brain, monkeypatch):
+    brain.s.calls_enabled = True
+    brain.evo.media = b"OggS-voice"
+
+    async def dead(url):
+        return False
+
+    monkeypatch.setattr(type(brain), "_line_alive", staticmethod(dead))
+    await brain.handle_payload(voice_reply("пранк @vasya_pupkin"))
+    await settle(brain)
+    assert any("Telegram не запущены" in (m.get("text") or "") for m in brain.evo.sent)
+    assert not (Path(brain.s.data_dir) / "tgcalls" / "prank" / "job.json").exists()

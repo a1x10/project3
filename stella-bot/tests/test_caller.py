@@ -430,3 +430,19 @@ async def test_telegram_password_screen(page, tmp_path):
     assert c.state == "need_password"
     await phone.type_password("secret")
     assert await page.evaluate("window.pw") == "secret"
+
+
+async def test_telegram_prank_dials_by_nick(page, tmp_path, monkeypatch):
+    gone = []
+    await page.set_content('<div id="LeftColumn"><div class="chat-list"></div></div>'
+                           '<button aria-label="Call" onclick="window.called=true">c</button>')
+
+    async def no_goto(url, **kw):
+        gone.append(url)
+
+    monkeypatch.setattr(page, "goto", no_goto)
+    c = caller.Caller(Path(tmp_path), key="k")
+    c.phone = caller.Phone(page, app="telegram")
+    assert await c._dial_telegram("@vasya_pupkin") is None
+    assert gone == [caller.TG_URL + "#@vasya_pupkin"] and await page.evaluate("window.called")
+    assert await c._dial_telegram("@x;alert(1)") == "странный ник Telegram"

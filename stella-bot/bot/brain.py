@@ -50,7 +50,9 @@ from .util import jid_digits, mask_phone, norm, normalize_jid, phone_of, utcnow
 log = logging.getLogger("stella.brain")
 
 # «пранк 77011234567» ответом на своё голосовое — служба звонков звонит и включает запись (только владелец)
-PRANK_RE = re.compile(r"^\s*(?:стелла[\s,]+)?пранк\s+(\+?[\d][\d\s()-]{8,20})\s*$", re.IGNORECASE)
+PRANK_RE = re.compile(r"^\s*(?:стелла[\s,]+)?пранк\s+(\+?[\d][\d\s()-]{8,20}"
+                      r"|@[A-Za-z][\w]{3,31}|(?:https?://)?t(?:elegram)?\.me/[A-Za-z][\w]{3,31})\s*$", re.IGNORECASE)
+TG_NICK_RE = re.compile(r"(?:@|t(?:elegram)?\.me/)([A-Za-z][\w]{3,31})$", re.IGNORECASE)
 
 # off / rare / normal / chatty: (шанс вписаться, пауза между попытками, сколько новых сообщений нужно)
 CHIME = {
@@ -839,8 +841,11 @@ class Brain:
         async def say(text: str) -> None:
             await self.outbox.send_result(chat, CasinoResult([text]), reply_to=inc)
 
-        number = "".join(ch for ch in PRANK_RE.match(inc.text or "").group(1) if ch.isdigit())
-        if not 10 <= len(number) <= 15:
+        target = PRANK_RE.match(inc.text or "").group(1)
+        nick_m = TG_NICK_RE.search(target)
+        nick = nick_m.group(1) if nick_m else ""
+        number = "" if nick else "".join(ch for ch in target if ch.isdigit())
+        if not nick and not 10 <= len(number) <= 15:
             return await say("номер какой-то странный — пиши полностью, с кодом страны: пранк 77011234567")
         if inc.quoted_kind not in ("audio", "video", "document") or not inc.quoted_id or not inc.quoted_message:
             return await say("ответь этой командой на голосовое или аудиофайл, которое надо включить в звонке")
@@ -857,7 +862,13 @@ class Brain:
             return await say(f"не смогла скачать запись: {str(exc)[:100]}")
         if not data or len(data) > 20 * 1024 * 1024:
             return await say("запись не скачалась или она больше 20 МБ")
-        line = "caller" if getattr(self.s, "prank_line", "prankline") == "caller" else "prankline"
+        if nick:  # пранк по нику Telegram — звонит Telegram-аккаунт Стеллы (служба tgcalls)
+            line = "tgcalls"
+            if not await self._line_alive("http://tgcalls:8090"):
+                return await say("звонки в Telegram не запущены — на сервере: docker compose --profile calls up -d "
+                                 "tgcalls, потом панель → «Звонки в Telegram» → QR")
+        else:
+            line = "caller" if getattr(self.s, "prank_line", "prankline") == "caller" else "prankline"
         if line == "prankline" and not await self._line_alive(self.s.prank_caller_url):
             return await say("пранк-линия не запущена — обнови сервер и войди вторым номером: панель → «Пранк-линия» → QR")
         folder = Path(self.s.data_dir) / line / "prank"
@@ -865,10 +876,10 @@ class Brain:
         name = f"prank_{int(time.time())}.bin"
         (folder / name).write_bytes(data)
         tmp = folder / "job.json.tmp"
-        tmp.write_text(_json.dumps({"number": number, "audio": name, "chat_id": chat["id"]}))
+        tmp.write_text(_json.dumps({"number": number or "@" + nick, "audio": name, "chat_id": chat["id"]}))
         tmp.replace(folder / "job.json")
-        await self.db.kv_set("prank:last", number[-4:], time.time())
-        log.warning("пранк поставлен в очередь (номер …%s)", number[-4:])
+        await self.db.kv_set("prank:last", (number or nick)[-4:], time.time())
+        log.warning("пранк поставлен в очередь (%s)", f"номер …{number[-4:]}" if number else "ник Telegram")
         await say("😈 принято. звоню — как только возьмёт трубку, включу запись. итог будет в панели → «Звонки»")
 
     @staticmethod

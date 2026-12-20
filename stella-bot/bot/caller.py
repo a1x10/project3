@@ -567,7 +567,7 @@ class Caller:
             else:
                 self._set("starting", "Telegram Web загружается" if tg else "WhatsApp Web загружается")
             return
-        if not ringing and self.enabled and not tg and await self.prank_tick():
+        if not ringing and self.enabled and await self.prank_tick():
             return
         if not ringing:
             self._set("ready" if self.enabled else "off", "жду звонков" if self.enabled else "звонки выключены")
@@ -613,6 +613,11 @@ class Caller:
         pcm = await asyncio.to_thread(decode_audio, audio)
         seconds = len(pcm) / (PRANK_RATE * 2)
         page = phone.page
+        if phone.app == "telegram":
+            failed = await self._dial_telegram(number)
+            if failed:
+                return failed
+            return await self._after_dial(number, pcm, seconds, record_to)
         await page.goto(f"https://web.whatsapp.com/send?phone={number}&text=", wait_until="domcontentloaded",
                         timeout=60000)
         for _ in range(40):  # чат открылся (или WhatsApp сказал, что номера нет)
@@ -656,6 +661,44 @@ class Caller:
                 await phone.pages()[0].screenshot(path=str(self.data_dir / "prank_dial_main.png"), timeout=5000)
         except Exception:
             pass
+        return await self._after_dial(number, pcm, seconds, record_to)
+
+    async def _dial_telegram(self, nick: str) -> str | None:
+        """Открыть чат по нику в Telegram Web и нажать «Позвонить». None — звонок пошёл, иначе — почему нет."""
+        phone = self.phone
+        assert phone is not None
+        nick = nick.lstrip("@")
+        if not re.fullmatch(r"[A-Za-z][\w]{3,31}", nick):
+            return "странный ник Telegram"
+        page = phone.page
+        await page.goto(f"{TG_URL}#@{nick}", wait_until="domcontentloaded", timeout=60000)
+        for _ in range(30):  # чат открылся (или Telegram сказал, что такого ника нет)
+            await asyncio.sleep(1)
+            body = (await page.evaluate("() => document.body.innerText || ''"))[:6000].lower()
+            if "doesn't seem to exist" in body or "не существует" in body or "username not found" in body:
+                return "такого ника нет в Telegram"
+            if await phone.find(r"^(call|voice call|позвонить|звонок)$"):
+                break
+        else:
+            log.warning("пранк: в Telegram нет кнопки звонка; кнопки: %s", (await phone.buttons())[:60])
+            return "не нашла кнопку звонка — у человека могут быть закрыты звонки"
+        await phone.click(r"^(call|voice call|позвонить|звонок)$")
+        log.warning("пранк: звоню в Telegram @%s…", nick[:3] + "…")
+        await asyncio.sleep(2)
+        try:
+            await page.screenshot(path=str(self.data_dir / "prank_dial.png"), timeout=5000)
+        except Exception:
+            pass
+        body = (await page.evaluate("() => document.body.innerText || ''"))[:6000].lower()
+        if "privacy" in body or "приватност" in body or "can't call" in body or "не можете позвонить" in body:
+            await phone.click(r"^(ok|ок|close|закрыть)$")
+            return "человек запретил звонки в настройках приватности"
+        return None
+
+    async def _after_dial(self, number: str, pcm: bytes, seconds: float, record_to: Path | None) -> str:
+        """Номер набран: ждём ответа, играем запись, слушаем реакцию, кладём трубку, собираем запись."""
+        phone = self.phone
+        assert phone is not None
         for _ in range(28):  # ждём ответа до минуты (каждая проверка ~2 с); раньше времени не бросаем
             if await phone.connected():
                 break
@@ -734,7 +777,8 @@ class Caller:
                 "voice": voice.name if voice.exists() else ""}, ensure_ascii=False))
             if self.phone is not None:
                 try:
-                    await self.phone.page.goto("https://web.whatsapp.com/", wait_until="domcontentloaded")
+                    await self.phone.page.goto(TG_URL if self.phone.app == "telegram" else "https://web.whatsapp.com/",
+                                               wait_until="domcontentloaded")
                 except Exception:
                     pass
         log.warning("звонки: %s", record["result"])
