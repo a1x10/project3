@@ -503,18 +503,22 @@ class Phone:
             return False
         for _ in range(12):
             await asyncio.sleep(1)
-            ok = await self.page.evaluate("""(nick) => {
+            box_xy = await self.page.evaluate("""(nick) => {
               const want = '@' + nick.toLowerCase();
               for (const el of document.querySelectorAll('#LeftColumn *, .LeftSearch *, .search-result *')) {
-                // подсветка совпадения дробит «@ник» на части — сравниваем весь текст элемента
-                if ((el.textContent || '').trim().toLowerCase() !== want) continue;
+                // в результате «@ник, last seen …», а подсветка совпадения дробит ник на части —
+                // берём весь текст элемента: он должен начинаться ровно с «@ник» (дальше не буква/цифра)
+                const t = (el.textContent || '').trim().toLowerCase();
+                if (!t.startsWith(want) || /[\\w]/.test(t.charAt(want.length))) continue;
                 const item = el.closest('.ListItem, .chat-item-clickable, [role="button"], a, li') || el;
-                (item.querySelector('.ListItem-button') || item).click();
-                return true;
+                const r = (item.querySelector('.ListItem-button') || item).getBoundingClientRect();
+                if (!r.width || !r.height) continue;
+                return [r.x + r.width / 2, r.y + r.height / 2];
               }
-              return false;
+              return null;
             }""", nick)
-            if ok:
+            if box_xy:
+                await self.page.mouse.click(box_xy[0], box_xy[1])  # настоящий клик мышью — так Telegram его точно примет
                 return True
         return False
 
@@ -717,30 +721,30 @@ class Caller:
                     await page.keyboard.press("Escape")
             return False
 
-        # 1) открыть чат по ссылке: #@ник и t.me через tgaddr. Смена одного «#…» страницу не перезагружает,
-        #    и Telegram Web её не замечает — поэтому после перехода перезагружаем страницу
-        for url in (f"{TG_URL}#@{nick}", f"{TG_URL}#?tgaddr=tg%3A%2F%2Fresolve%3Fdomain%3D{nick}"):
-            await page.goto(url, wait_until="domcontentloaded", timeout=60000)
-            await page.reload(wait_until="domcontentloaded", timeout=60000)
-            res = await call_button(20)
+        # 1) поиск Telegram — работает надёжнее ссылок; жмём только результат, где виден именно @ник
+        for _ in range(3):  # закрыть истории/всплывашки, если открылись
+            await page.keyboard.press("Escape")
+            await asyncio.sleep(0.3)
+        if await phone.search_open(nick):
+            res = await call_button(15)
             if res == "нет":
                 return "такого ника нет в Telegram"
-            if res:
-                found = True
-                break
-            log.warning("пранк: по %s кнопки звонка нет; кнопки: %s", url.split("#")[1][:12], (await phone.buttons())[:60])
-        # 2) запасной путь — поиск Telegram: жмём только результат, где виден именно @ник (чтобы не позвонить не тому)
+            found = bool(res)
         if not found:
-            for _ in range(3):  # закрыть истории/всплывашки, если открылись
-                await page.keyboard.press("Escape")
-                await asyncio.sleep(0.3)
-            if await phone.search_open(nick):
-                res = await call_button(15)
+            log.warning("пранк: через поиск @%s… кнопки звонка нет; кнопки: %s", nick[:3], (await phone.buttons())[:60])
+        # 2) запасной путь — ссылки #@ник и tgaddr (с перезагрузкой: смену одного «#…» Telegram Web не замечает)
+        if not found:
+            for url in (f"{TG_URL}#@{nick}", f"{TG_URL}#?tgaddr=tg%3A%2F%2Fresolve%3Fdomain%3D{nick}"):
+                await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                await page.reload(wait_until="domcontentloaded", timeout=60000)
+                res = await call_button(20)
                 if res == "нет":
                     return "такого ника нет в Telegram"
-                found = bool(res)
-            if not found:
-                log.warning("пранк: через поиск @%s… тоже нет; кнопки: %s", nick[:3], (await phone.buttons())[:60])
+                if res:
+                    found = True
+                    break
+                log.warning("пранк: по %s кнопки звонка нет; кнопки: %s", url.split("#")[1][:12],
+                            (await phone.buttons())[:60])
         if not found:
             try:
                 await page.screenshot(path=str(self.data_dir / "prank_dial.png"), timeout=5000)

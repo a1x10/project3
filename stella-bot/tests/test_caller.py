@@ -473,8 +473,8 @@ async def test_telegram_prank_finds_nick_through_search(page, tmp_path, monkeypa
         '<div id="LeftColumn"><input id="telegram-search-input" type="text" oninput="show(this.value)">'
         '<div class="chat-list" id="res"></div></div><div id="hdr"></div><script>'
         'function show(v){document.getElementById("res").innerHTML='
-        '\'<div class="ListItem" onclick="window.wrong=true"><div>Вася Другой</div><div>@vasya_other</div></div>\'+'
-        '\'<div class="ListItem" onclick="openChat()"><div>Вася</div><div>@<span>vasya</span>_pupkin</div></div>\'}'
+        '\'<div class="ListItem" onclick="window.wrong=true"><div>Вася Другой</div><div>@vasya_pupkin2, last seen</div></div>\'+'
+        '\'<div class="ListItem" onclick="openChat()"><div>Вася</div><div><span>@<span>vasya</span>_pupkin</span>, last seen Dec 17</div></div>\'}'
         'function openChat(){document.getElementById("hdr").innerHTML='
         '\'<button aria-label="Call" onclick="window.called=true">c</button>\'}</script>')
 
