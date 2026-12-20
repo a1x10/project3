@@ -493,13 +493,61 @@ class Phone:
         """Последнее окно (во время звонка — окно звонка)."""
         return await self.pages()[-1].screenshot(timeout=5000)
 
-    async def search_open(self, nick: str) -> bool:
-        """Telegram Web: найти @ник через поиск и открыть чат. Жмём только результат, где написано «@ник»."""
+    async def search_type(self, text: str) -> bool:
         box = self.page.locator(TG_SEARCH).first
         try:
             await box.click(timeout=5000)
-            await box.fill(nick, timeout=5000)
+            await box.fill(text, timeout=5000)
+            return True
         except Exception:
+            return False
+
+    async def search_results(self) -> list[dict[str, Any]]:
+        """Видимые результаты поиска Telegram: центр для клика и текст."""
+        return await self.page.evaluate("""() => {
+          const out = [];
+          for (const el of document.querySelectorAll('#LeftColumn .ListItem, .LeftSearch .ListItem, .search-result')) {
+            const target = el.querySelector('.ListItem-button') || el;
+            const r = target.getBoundingClientRect();
+            if (!r.width || !r.height) continue;
+            const x = r.x + r.width / 2, y = r.y + r.height / 2;
+            const top = document.elementFromPoint(x, y);
+            if (!top || !el.contains(top)) continue;
+            const text = (el.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 60);
+            if (text && !out.some(o => o.text === text)) out.push({xy: [x, y], text});
+          }
+          return out;
+        }""")
+
+    async def chat_has_nick(self, nick: str) -> bool | None:
+        """Открытый чат — тот ли это @ник? Открываем профиль из шапки и ищем ник. None — профиль не открылся."""
+        xy = await self.page.evaluate("""() => {
+          for (const el of document.querySelectorAll('.MiddleHeader .ChatInfo, .MiddleHeader .chat-info-wrapper, #MiddleColumn .ChatInfo')) {
+            const r = el.getBoundingClientRect();
+            if (r.width && r.height) return [r.x + r.width / 2, r.y + r.height / 2];
+          }
+          return null;
+        }""")
+        if not xy:
+            return None
+        pat = re.compile(r"(?<![\w])" + re.escape(nick.lower()) + r"(?![\w])")
+
+        async def count() -> int:
+            return len(pat.findall((await self.page.evaluate("() => document.body.innerText || ''")).lower()))
+
+        before = await count()  # ник мог уже быть на экране (в результатах поиска) — нужен НОВЫЙ, из профиля
+        await self.page.mouse.click(xy[0], xy[1])
+        for _ in range(6):
+            await asyncio.sleep(0.5)
+            if await count() > before:
+                await self.page.keyboard.press("Escape")
+                return True
+        await self.page.keyboard.press("Escape")
+        return False
+
+    async def search_open(self, nick: str) -> bool:
+        """Telegram Web: найти @ник через поиск и открыть чат. Жмём только результат, где написано «@ник»."""
+        if not await self.search_type(nick):
             return False
         seen: list[str] = []
         for _ in range(12):
@@ -739,6 +787,28 @@ class Caller:
             if res == "нет":
                 return "такого ника нет в Telegram"
             found = bool(res)
+        else:
+            # человек уже есть в чатах — Telegram показывает его без «@ника» (только имя). Открываем найденные
+            # результаты по очереди и сверяем ник в профиле, чтобы не позвонить не тому
+            cands = await phone.search_results()
+            log.warning("пранк: результаты поиска: %s", [c["text"] for c in cands][:6])
+            for i, cand in enumerate(cands[:4]):
+                if i:
+                    await phone.search_type(nick)
+                    await asyncio.sleep(2)
+                    again = await phone.search_results()
+                    cand = next((c for c in again if c["text"] == cand["text"]), None)
+                    if cand is None:
+                        continue
+                await page.mouse.click(cand["xy"][0], cand["xy"][1])
+                if await call_button(8) is not True:
+                    continue
+                same = await phone.chat_has_nick(nick)
+                log.warning("пранк: «%s» — ник в профиле %s", cand["text"][:20],
+                            {True: "совпал", False: "другой", None: "не проверить"}[same])
+                if same or (same is None and len(cands) == 1):
+                    found = True
+                    break
         if not found:
             log.warning("пранк: через поиск @%s… кнопки звонка нет; кнопки: %s", nick[:3], (await phone.buttons())[:60])
         if not found:

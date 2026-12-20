@@ -492,3 +492,30 @@ async def test_telegram_search_skips_hidden_copy(page, tmp_path):
     phone = caller.Phone(page, app="telegram")
     assert await phone.search_open("vasya_pupkin")
     assert await page.evaluate("window.ok") and not await page.evaluate("window.wrong")
+
+
+TG_CONTACTS = """<div id="LeftColumn"><input id="telegram-search-input" type="text" oninput="show()">
+<div id="res"></div></div><div id="MiddleColumn"></div><div id="right"></div><script>
+const people = {'Наталия': 'other_girl', 'Наташа': 'tusichka_live'};
+function show() {
+  document.getElementById('res').innerHTML = Object.keys(people).map(n =>
+    '<div class="ListItem"><div class="ListItem-button" onclick="openChat(\\'' + n + '\\')">' + n +
+    ' last seen recently</div></div>').join('');
+}
+function openChat(n) {
+  document.getElementById('right').innerHTML = '';
+  document.getElementById('MiddleColumn').innerHTML =
+    '<div class="MiddleHeader"><div class="ChatInfo" onclick="profile(\\'' + n + '\\')">' + n + '</div>' +
+    '<button aria-label="Call" onclick="window.called=\\'' + n + '\\'">c</button></div>';
+}
+function profile(n) { document.getElementById('right').innerText = 'Username\\n' + people[n]; }
+</script>"""
+
+
+async def test_telegram_prank_contact_without_nick_in_results(page, tmp_path):
+    # человек уже в чатах: в поиске только имя, без @ника — открываем по очереди и сверяем ник в профиле
+    await page.set_content(TG_CONTACTS)
+    c = caller.Caller(Path(tmp_path), key="k")
+    c.phone = caller.Phone(page, app="telegram")
+    assert await c._dial_telegram("@Tusichka_live") is None
+    assert await page.evaluate("window.called") == "Наташа"
