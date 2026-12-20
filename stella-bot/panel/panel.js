@@ -1437,7 +1437,13 @@
       }));
       const reload = h("button", { type: "button", class: "btn ghost", text: "Перезагрузить Telegram" });
       reload.addEventListener("click", () => busy(reload, async () => { await api("POST", "/calls/reload?line=tgcalls"); toast("Перезагружаю"); await loadTgCalls(); }));
-      kids.push(h("div", { class: "btn-row" }, [toggle, look, reload]));
+      const dial = h("button", { type: "button", class: "btn ghost", text: "Скриншот последнего набора" });
+      dial.addEventListener("click", () => busy(dial, async () => {
+        const s = await api("GET", "/calls/last_dial?line=tgcalls");
+        if (!(typeof s.png === "string" && s.png.startsWith("data:image/"))) { toast("Набора ещё не было"); return; }
+        await loadTgCalls(s.png);
+      }));
+      kids.push(h("div", { class: "btn-row" }, [toggle, look, dial, reload]));
       if (shot) kids.push(h("img", { src: shot, alt: "Что сейчас в браузере Telegram", class: "calls-shot" }));
     }
     setKids(box, ...kids);

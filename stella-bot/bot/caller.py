@@ -671,18 +671,37 @@ class Caller:
         if not re.fullmatch(r"[A-Za-z][\w]{3,31}", nick):
             return "странный ник Telegram"
         page = phone.page
-        await page.goto(f"{TG_URL}#@{nick}", wait_until="domcontentloaded", timeout=60000)
-        for _ in range(30):  # чат открылся (или Telegram сказал, что такого ника нет)
-            await asyncio.sleep(1)
-            body = (await page.evaluate("() => document.body.innerText || ''"))[:6000].lower()
-            if "doesn't seem to exist" in body or "не существует" in body or "username not found" in body:
-                return "такого ника нет в Telegram"
-            if await phone.find(r"^(call|voice call|позвонить|звонок)$"):
+        call_re = r"^(call|voice call|start call|позвонить|звонок|аудиозвонок)$"
+        more_re = r"^(more|more actions|ещё|еще|другие действия|дополнительно)$"
+        found = False
+        # два способа открыть чат по нику: #@ник и ссылка t.me через tgaddr (её Telegram Web понимает всегда)
+        for url in (f"{TG_URL}#@{nick}", f"{TG_URL}#?tgaddr=tg%3A%2F%2Fresolve%3Fdomain%3D{nick}"):
+            await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            for _ in range(15):
+                await asyncio.sleep(1)
+                body = (await page.evaluate("() => document.body.innerText || ''"))[:6000].lower()
+                if "doesn't seem to exist" in body or "не существует" in body or "username not found" in body:
+                    return "такого ника нет в Telegram"
+                if await phone.find(call_re):
+                    found = True
+                    break
+                # узкое окно: «Позвонить» спрятана в меню «⋮» в шапке чата
+                if await phone.click(more_re):
+                    await asyncio.sleep(0.8)
+                    if await phone.find(call_re):
+                        found = True
+                        break
+                    await page.keyboard.press("Escape")
+            if found:
                 break
-        else:
-            log.warning("пранк: в Telegram нет кнопки звонка; кнопки: %s", (await phone.buttons())[:60])
-            return "не нашла кнопку звонка — у человека могут быть закрыты звонки"
-        await phone.click(r"^(call|voice call|позвонить|звонок)$")
+            log.warning("пранк: по %s кнопки звонка нет; кнопки: %s", url.split("#")[1][:12], (await phone.buttons())[:60])
+        if not found:
+            try:
+                await page.screenshot(path=str(self.data_dir / "prank_dial.png"), timeout=5000)
+            except Exception:
+                pass
+            return "не нашла кнопку звонка — скриншот в панели «Звонки в Telegram» → «Скриншот последнего набора»"
+        await phone.click(call_re)
         log.warning("пранк: звоню в Telegram @%s…", nick[:3] + "…")
         await asyncio.sleep(2)
         try:
@@ -1115,8 +1134,9 @@ async def main() -> None:
                 os.remove(data / "profile" / lock)
             except OSError:
                 pass
+        size = {"width": 1280, "height": 800} if app == "telegram" else {"width": 960, "height": 680}  # Telegram прячет звонок в меню на узком
         ctx = await pw.chromium.launch_persistent_context(
-            str(data / "profile"), headless=False, viewport={"width": 960, "height": 680}, locale="en-US",
+            str(data / "profile"), headless=False, viewport=size, locale="en-US",
             bypass_csp=True,  # скрипт комнаты грузит модель Стеллы — CSP WhatsApp бы не дал
             args=["--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
                   "--disable-features=MediaSessionService", "--disable-background-timer-throttling",

@@ -446,3 +446,17 @@ async def test_telegram_prank_dials_by_nick(page, tmp_path, monkeypatch):
     assert await c._dial_telegram("@vasya_pupkin") is None
     assert gone == [caller.TG_URL + "#@vasya_pupkin"] and await page.evaluate("window.called")
     assert await c._dial_telegram("@x;alert(1)") == "странный ник Telegram"
+
+
+async def test_telegram_call_hidden_in_more_menu(page, tmp_path, monkeypatch):
+    await page.set_content('<div id="LeftColumn"><div class="chat-list"></div></div><div id="m"></div>'
+                           '<button aria-label="More actions" onclick="document.getElementById(\'m\').innerHTML='
+                           '\'<div role=button onclick=window.called=true>Call</div>\'">⋮</button>')
+
+    async def no_goto(url, **kw):
+        pass
+
+    monkeypatch.setattr(page, "goto", no_goto)
+    c = caller.Caller(Path(tmp_path), key="k")
+    c.phone = caller.Phone(page, app="telegram")
+    assert await c._dial_telegram("vasya_pupkin") is None and await page.evaluate("window.called")
