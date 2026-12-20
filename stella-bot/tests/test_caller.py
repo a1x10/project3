@@ -432,36 +432,27 @@ async def test_telegram_password_screen(page, tmp_path):
     assert await page.evaluate("window.pw") == "secret"
 
 
-async def test_telegram_prank_dials_by_nick(page, tmp_path, monkeypatch):
-    gone = []
-    await page.set_content('<div id="LeftColumn"><div class="chat-list"></div></div>'
-                           '<button aria-label="Call" onclick="window.called=true">c</button>')
+def tg_search_page(chat_html: str) -> str:
+    """Telegram Web в миниатюре: поле поиска, результат «@ник, last seen», по клику открывается чат."""
+    return ('<div id="LeftColumn"><input id="telegram-search-input" type="text" oninput="show()">'
+            '<div class="chat-list" id="res"></div></div><div id="hdr"></div><script>'
+            'function show(){document.getElementById("res").innerHTML='
+            '\'<div class="ListItem" onclick="openChat()"><div>Вася</div><div>@vasya_pupkin, last seen</div></div>\'}'
+            'function openChat(){document.getElementById("hdr").innerHTML=' + repr(chat_html) + '}</script>')
 
-    async def no_goto(url, **kw):
-        gone.append(url)
 
-    async def no_reload(**kw):
-        gone.append("reload")
-
-    monkeypatch.setattr(page, "goto", no_goto)
-    monkeypatch.setattr(page, "reload", no_reload)
+async def test_telegram_prank_dials_by_nick(page, tmp_path):
+    await page.set_content(tg_search_page('<button aria-label="Call" onclick="window.called=true">c</button>'))
     c = caller.Caller(Path(tmp_path), key="k")
     c.phone = caller.Phone(page, app="telegram")
-    assert await c._dial_telegram("@vasya_pupkin") is None
-    assert gone == [caller.TG_URL + "#@vasya_pupkin", "reload"] and await page.evaluate("window.called")
+    assert await c._dial_telegram("@vasya_pupkin") is None and await page.evaluate("window.called")
     assert await c._dial_telegram("@x;alert(1)") == "странный ник Telegram"
 
 
-async def test_telegram_call_hidden_in_more_menu(page, tmp_path, monkeypatch):
-    await page.set_content('<div id="LeftColumn"><div class="chat-list"></div></div><div id="m"></div>'
-                           '<button aria-label="More actions" onclick="document.getElementById(\'m\').innerHTML='
-                           '\'<div role=button onclick=window.called=true>Call</div>\'">⋮</button>')
-
-    async def no_goto(*a, **kw):
-        pass
-
-    monkeypatch.setattr(page, "goto", no_goto)
-    monkeypatch.setattr(page, "reload", no_goto)
+async def test_telegram_call_hidden_in_more_menu(page, tmp_path):
+    await page.set_content(tg_search_page(
+        '<div id="m"></div><button aria-label="More actions" onclick="document.getElementById(&quot;m&quot;)'
+        '.innerHTML=&quot;<div role=button onclick=window.called=true>Call</div>&quot;">⋮</button>'))
     c = caller.Caller(Path(tmp_path), key="k")
     c.phone = caller.Phone(page, app="telegram")
     assert await c._dial_telegram("vasya_pupkin") is None and await page.evaluate("window.called")
@@ -489,3 +480,15 @@ async def test_telegram_prank_finds_nick_through_search(page, tmp_path, monkeypa
     c.phone = caller.Phone(page, app="telegram")
     assert await c._dial_telegram("@Vasya_Pupkin") is None
     assert await page.evaluate("window.called") and not await page.evaluate("window.wrong")
+
+
+async def test_telegram_search_skips_hidden_copy(page, tmp_path):
+    # Telegram держит невидимую копию списка за краем экрана — жать надо видимый результат
+    await page.set_content(
+        '<div id="LeftColumn"><input id="telegram-search-input" type="text">'
+        '<div class="ListItem" style="position:absolute;left:-3000px" onclick="window.wrong=true">'
+        '<div>@vasya_pupkin, last seen</div></div>'
+        '<div class="ListItem" onclick="window.ok=true"><div>@vasya_pupkin, last seen</div></div></div>')
+    phone = caller.Phone(page, app="telegram")
+    assert await phone.search_open("vasya_pupkin")
+    assert await page.evaluate("window.ok") and not await page.evaluate("window.wrong")

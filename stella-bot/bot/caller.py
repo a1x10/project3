@@ -501,25 +501,34 @@ class Phone:
             await box.fill(nick, timeout=5000)
         except Exception:
             return False
+        seen: list[str] = []
         for _ in range(12):
             await asyncio.sleep(1)
-            box_xy = await self.page.evaluate("""(nick) => {
+            hit = await self.page.evaluate("""(nick) => {
               const want = '@' + nick.toLowerCase();
+              const seen = [];
               for (const el of document.querySelectorAll('#LeftColumn *, .LeftSearch *, .search-result *')) {
                 // в результате «@ник, last seen …», а подсветка совпадения дробит ник на части —
                 // берём весь текст элемента: он должен начинаться ровно с «@ник» (дальше не буква/цифра)
                 const t = (el.textContent || '').trim().toLowerCase();
                 if (!t.startsWith(want) || /[\\w]/.test(t.charAt(want.length))) continue;
                 const item = el.closest('.ListItem, .chat-item-clickable, [role="button"], a, li') || el;
-                const r = (item.querySelector('.ListItem-button') || item).getBoundingClientRect();
-                if (!r.width || !r.height) continue;
-                return [r.x + r.width / 2, r.y + r.height / 2];
+                const target = item.querySelector('.ListItem-button') || item;
+                const r = target.getBoundingClientRect();
+                const x = r.x + r.width / 2, y = r.y + r.height / 2;
+                // Telegram держит невидимые копии списков (анимации) — жмём только то, что реально под мышью
+                const top = r.width && r.height ? document.elementFromPoint(x, y) : null;
+                seen.push(`${t.slice(0, 30)} @${Math.round(x)},${Math.round(y)} ${top && item.contains(top) ? 'видно' : 'скрыто'}`);
+                if (top && item.contains(top)) return {xy: [x, y], seen};
               }
-              return null;
+              return {xy: null, seen};
             }""", nick)
-            if box_xy:
-                await self.page.mouse.click(box_xy[0], box_xy[1])  # настоящий клик мышью — так Telegram его точно примет
+            seen = hit["seen"] or seen
+            if hit["xy"]:
+                await self.page.mouse.click(hit["xy"][0], hit["xy"][1])  # настоящий клик мышью
+                log.warning("пранк: в поиске нашла @%s… и нажала", nick[:3])
                 return True
+        log.warning("пранк: в поиске @%s… не нажался; совпадения: %s", nick[:3], seen[:6])
         return False
 
     async def buttons(self) -> list[str]:
@@ -721,7 +730,7 @@ class Caller:
                     await page.keyboard.press("Escape")
             return False
 
-        # 1) поиск Telegram — работает надёжнее ссылок; жмём только результат, где виден именно @ник
+        # поиск Telegram (ссылки #@ник и tgaddr Telegram Web не открывает); жмём только результат с именно @ником
         for _ in range(3):  # закрыть истории/всплывашки, если открылись
             await page.keyboard.press("Escape")
             await asyncio.sleep(0.3)
@@ -732,19 +741,6 @@ class Caller:
             found = bool(res)
         if not found:
             log.warning("пранк: через поиск @%s… кнопки звонка нет; кнопки: %s", nick[:3], (await phone.buttons())[:60])
-        # 2) запасной путь — ссылки #@ник и tgaddr (с перезагрузкой: смену одного «#…» Telegram Web не замечает)
-        if not found:
-            for url in (f"{TG_URL}#@{nick}", f"{TG_URL}#?tgaddr=tg%3A%2F%2Fresolve%3Fdomain%3D{nick}"):
-                await page.goto(url, wait_until="domcontentloaded", timeout=60000)
-                await page.reload(wait_until="domcontentloaded", timeout=60000)
-                res = await call_button(20)
-                if res == "нет":
-                    return "такого ника нет в Telegram"
-                if res:
-                    found = True
-                    break
-                log.warning("пранк: по %s кнопки звонка нет; кнопки: %s", url.split("#")[1][:12],
-                            (await phone.buttons())[:60])
         if not found:
             try:
                 await page.screenshot(path=str(self.data_dir / "prank_dial.png"), timeout=5000)
