@@ -84,6 +84,7 @@ TG_URL = "https://web.telegram.org/a/"
 TG_READY_JS = """() => !!document.querySelector('#LeftColumn .chat-list, #LeftColumn-main, .chat-list')"""
 TG_QR_SELECTOR = "#auth-qr-form .qr-container, .qr-container"
 TG_PASSWORD = "#sign-in-password, input[type=password]"
+TG_SEARCH = "#telegram-search-input, #LeftColumn input[type=text]"
 
 VOICE_PROMPT = """Ты — Стелла, девушка-подросток с характером. Тебе звонят в WhatsApp, и ты говоришь голосом.
 Говори по-русски, коротко и живо, как в обычном телефонном разговоре: одна-две фразы, без списков и длинных
@@ -492,6 +493,31 @@ class Phone:
         """Последнее окно (во время звонка — окно звонка)."""
         return await self.pages()[-1].screenshot(timeout=5000)
 
+    async def search_open(self, nick: str) -> bool:
+        """Telegram Web: найти @ник через поиск и открыть чат. Жмём только результат, где написано «@ник»."""
+        box = self.page.locator(TG_SEARCH).first
+        try:
+            await box.click(timeout=5000)
+            await box.fill(nick, timeout=5000)
+        except Exception:
+            return False
+        for _ in range(12):
+            await asyncio.sleep(1)
+            ok = await self.page.evaluate("""(nick) => {
+              const want = '@' + nick.toLowerCase();
+              for (const el of document.querySelectorAll('#LeftColumn *, .LeftSearch *, .search-result *')) {
+                // подсветка совпадения дробит «@ник» на части — сравниваем весь текст элемента
+                if ((el.textContent || '').trim().toLowerCase() !== want) continue;
+                const item = el.closest('.ListItem, .chat-item-clickable, [role="button"], a, li') || el;
+                (item.querySelector('.ListItem-button') || item).click();
+                return true;
+              }
+              return false;
+            }""", nick)
+            if ok:
+                return True
+        return False
+
     async def buttons(self) -> list[str]:
         """Подписи всех кнопок во всех окнах — для логов, если звонок не распознался."""
         out: list[str] = []
@@ -674,27 +700,47 @@ class Caller:
         call_re = r"^(call|voice call|start call|позвонить|звонок|аудиозвонок)$"
         more_re = r"^(more|more actions|ещё|еще|другие действия|дополнительно)$"
         found = False
-        # два способа открыть чат по нику: #@ник и ссылка t.me через tgaddr (её Telegram Web понимает всегда)
-        for url in (f"{TG_URL}#@{nick}", f"{TG_URL}#?tgaddr=tg%3A%2F%2Fresolve%3Fdomain%3D{nick}"):
-            await page.goto(url, wait_until="domcontentloaded", timeout=60000)
-            for _ in range(15):
+
+        async def call_button(wait: int) -> bool | str:
+            for _ in range(wait):
                 await asyncio.sleep(1)
                 body = (await page.evaluate("() => document.body.innerText || ''"))[:6000].lower()
                 if "doesn't seem to exist" in body or "не существует" in body or "username not found" in body:
-                    return "такого ника нет в Telegram"
+                    return "нет"
                 if await phone.find(call_re):
-                    found = True
-                    break
+                    return True
                 # узкое окно: «Позвонить» спрятана в меню «⋮» в шапке чата
                 if await phone.click(more_re):
                     await asyncio.sleep(0.8)
                     if await phone.find(call_re):
-                        found = True
-                        break
+                        return True
                     await page.keyboard.press("Escape")
-            if found:
+            return False
+
+        # 1) открыть чат по ссылке: #@ник и t.me через tgaddr. Смена одного «#…» страницу не перезагружает,
+        #    и Telegram Web её не замечает — поэтому после перехода перезагружаем страницу
+        for url in (f"{TG_URL}#@{nick}", f"{TG_URL}#?tgaddr=tg%3A%2F%2Fresolve%3Fdomain%3D{nick}"):
+            await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            await page.reload(wait_until="domcontentloaded", timeout=60000)
+            res = await call_button(20)
+            if res == "нет":
+                return "такого ника нет в Telegram"
+            if res:
+                found = True
                 break
             log.warning("пранк: по %s кнопки звонка нет; кнопки: %s", url.split("#")[1][:12], (await phone.buttons())[:60])
+        # 2) запасной путь — поиск Telegram: жмём только результат, где виден именно @ник (чтобы не позвонить не тому)
+        if not found:
+            for _ in range(3):  # закрыть истории/всплывашки, если открылись
+                await page.keyboard.press("Escape")
+                await asyncio.sleep(0.3)
+            if await phone.search_open(nick):
+                res = await call_button(15)
+                if res == "нет":
+                    return "такого ника нет в Telegram"
+                found = bool(res)
+            if not found:
+                log.warning("пранк: через поиск @%s… тоже нет; кнопки: %s", nick[:3], (await phone.buttons())[:60])
         if not found:
             try:
                 await page.screenshot(path=str(self.data_dir / "prank_dial.png"), timeout=5000)

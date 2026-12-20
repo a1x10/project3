@@ -440,11 +440,15 @@ async def test_telegram_prank_dials_by_nick(page, tmp_path, monkeypatch):
     async def no_goto(url, **kw):
         gone.append(url)
 
+    async def no_reload(**kw):
+        gone.append("reload")
+
     monkeypatch.setattr(page, "goto", no_goto)
+    monkeypatch.setattr(page, "reload", no_reload)
     c = caller.Caller(Path(tmp_path), key="k")
     c.phone = caller.Phone(page, app="telegram")
     assert await c._dial_telegram("@vasya_pupkin") is None
-    assert gone == [caller.TG_URL + "#@vasya_pupkin"] and await page.evaluate("window.called")
+    assert gone == [caller.TG_URL + "#@vasya_pupkin", "reload"] and await page.evaluate("window.called")
     assert await c._dial_telegram("@x;alert(1)") == "странный ник Telegram"
 
 
@@ -453,10 +457,35 @@ async def test_telegram_call_hidden_in_more_menu(page, tmp_path, monkeypatch):
                            '<button aria-label="More actions" onclick="document.getElementById(\'m\').innerHTML='
                            '\'<div role=button onclick=window.called=true>Call</div>\'">⋮</button>')
 
-    async def no_goto(url, **kw):
+    async def no_goto(*a, **kw):
         pass
 
     monkeypatch.setattr(page, "goto", no_goto)
+    monkeypatch.setattr(page, "reload", no_goto)
     c = caller.Caller(Path(tmp_path), key="k")
     c.phone = caller.Phone(page, app="telegram")
     assert await c._dial_telegram("vasya_pupkin") is None and await page.evaluate("window.called")
+
+
+async def test_telegram_prank_finds_nick_through_search(page, tmp_path, monkeypatch):
+    # ссылка чат не открыла — ищем через поиск и жмём только результат с «@ник» (подсветка дробит текст)
+    await page.set_content(
+        '<div id="LeftColumn"><input id="telegram-search-input" type="text" oninput="show(this.value)">'
+        '<div class="chat-list" id="res"></div></div><div id="hdr"></div><script>'
+        'function show(v){document.getElementById("res").innerHTML='
+        '\'<div class="ListItem" onclick="window.wrong=true"><div>Вася Другой</div><div>@vasya_other</div></div>\'+'
+        '\'<div class="ListItem" onclick="openChat()"><div>Вася</div><div>@<span>vasya</span>_pupkin</div></div>\'}'
+        'function openChat(){document.getElementById("hdr").innerHTML='
+        '\'<button aria-label="Call" onclick="window.called=true">c</button>\'}</script>')
+
+    async def no_goto(*a, **kw):
+        pass
+
+    monkeypatch.setattr(page, "goto", no_goto)
+    monkeypatch.setattr(page, "reload", no_goto)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(caller.asyncio, "sleep", lambda s: real_sleep(0))
+    c = caller.Caller(Path(tmp_path), key="k")
+    c.phone = caller.Phone(page, app="telegram")
+    assert await c._dial_telegram("@Vasya_Pupkin") is None
+    assert await page.evaluate("window.called") and not await page.evaluate("window.wrong")
