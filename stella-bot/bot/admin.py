@@ -437,7 +437,7 @@ class ProfileBody(BaseModel):
 
 
 class KeyBody(BaseModel):
-    provider: str = Field(pattern="^(openrouter)$")
+    provider: str = Field(pattern="^(openrouter|deploy)$")
     key: str = Field(min_length=16, max_length=300)
     label: str = Field(default="", max_length=40)
 
@@ -448,7 +448,7 @@ class KeyPatch(BaseModel):
 
 
 class ActiveBody(BaseModel):
-    backend: str = Field(pattern="^(openrouter|agent_sdk|messages_api)$")
+    backend: str = Field(pattern="^(openrouter|deploy|agent_sdk|messages_api)$")
     model: str = Field(default="", max_length=120)
 
 

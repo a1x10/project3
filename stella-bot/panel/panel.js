@@ -515,7 +515,7 @@
 
   // ---------- 1. Обзор ----------
   const BACKENDS = new Map([
-    ["off", "выключена"], ["groq", "Groq"], ["openrouter", "OpenRouter"], ["gemini", "Google Gemini"], ["openai", "OpenAI"],
+    ["off", "выключена"], ["groq", "Groq"], ["openrouter", "OpenRouter"], ["deploy", "DeepSeek V4.1 (deploy.com)"], ["gemini", "Google Gemini"], ["openai", "OpenAI"],
     ["agent_sdk", "Claude · Agent SDK"], ["messages_api", "Claude · Messages API"],
   ]);
   const backendName = (b) => BACKENDS.get(String(b || "")) || String(b || "—");
@@ -1025,7 +1025,7 @@
   }
 
   // ---------- 4. Ключи API: несколько ключей на сервис, активная модель ----------
-  const PROVIDER_LOOK = new Map([["groq", "Gq"], ["openrouter", "OR"], ["gemini", "Ge"], ["openai", "AI"]]);
+  const PROVIDER_LOOK = new Map([["groq", "Gq"], ["openrouter", "OR"], ["deploy", "DS"], ["gemini", "Ge"], ["openai", "AI"]]);
   const CLAUDE_BACKENDS = [["agent_sdk", "Claude · Agent SDK"], ["messages_api", "Claude · Messages API"]];
   const CUSTOM = "\u0000custom"; // значение пункта «Другая модель…» — не может совпасть с именем модели
   const keyPath = (id, tail) => `/keys/${encodeURIComponent(String(id))}${tail || ""}`;

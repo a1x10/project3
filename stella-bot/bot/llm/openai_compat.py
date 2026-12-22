@@ -82,9 +82,10 @@ def _retry_after(resp: httpx.Response) -> float:
 
 def _error_text(resp: httpx.Response) -> str:
     try:
-        err = resp.json().get("error")
+        data = resp.json()
+        err = data.get("error") or data.get("message")  # deploy.com пишет ошибку прямо в message
         msg = err.get("message") if isinstance(err, dict) else err
-    except ValueError:
+    except (ValueError, AttributeError):
         msg = resp.text
     return f"{resp.status_code}: {str(msg or '')[:160]}"
 
@@ -100,8 +101,9 @@ class OpenAICompatLLM:
                               and not default_model.startswith("claude") else self.provider.default_model)
         self.store = store
         self.effort = effort
-        self.timeout = timeout
+        self.timeout = timeout if provider == "openrouter" else min(timeout, 90)  # завис — скорее к запасному
         self.transport = transport
+        self.answered_by = ""
 
     def _model(self, model: str | None) -> str:
         # модели Anthropic (память, страницы) этим провайдерам не подходят — тогда своя модель по умолчанию
@@ -110,6 +112,21 @@ class OpenAICompatLLM:
         return _alias(model)
 
     async def _post(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Запрос к провайдеру; не OpenRouter и не ответил — тот же запрос уходит в OpenRouter (если есть ключ).
+        Подмена на каждом запросе, а не на всём разговоре: уже сработавшие инструменты второй раз не вызываются."""
+        self.answered_by = f"{self.provider.id}:{body['model']}"
+        try:
+            return await self._post_own(body)
+        except LLMError as exc:
+            if self.provider.id == "openrouter" or not self.store.has("openrouter"):
+                raise
+            log.warning("%s не ответил (%s) — спрашиваю OpenRouter", self.provider.name, exc)
+            spare = OpenAICompatLLM("openrouter", "", self.store, timeout=self.timeout, transport=self.transport)
+            data = await spare._post_own(body | {"model": spare.default_model, "max_tokens": MAX_OUTPUT_TOKENS})
+            self.answered_by = f"openrouter:{spare.default_model}"
+            return data
+
+    async def _post_own(self, body: dict[str, Any]) -> dict[str, Any]:
         if not base_url_of(self.provider.id):
             raise LLMError("не задан адрес своего сервера — Настройки → «Свой сервер: Base URL»")
         keys = self.store.candidates(self.provider.id)
@@ -165,11 +182,13 @@ class OpenAICompatLLM:
         else:
             content = prompt
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}, {"role": "user", "content": content}]
+        # DeepSeek V4.1 сначала размышляет, и это тоже идёт в лимит: при 1200 на сам ответ могло не остаться ничего
+        max_tokens = MAX_OUTPUT_TOKENS if self.provider.id == "openrouter" else 8000
         text = ""
         for _ in range(max(1, max_turns)):
             # ответ в чат — коротко (длинное — файлом через инструменты); штраф за повторы лёгкий: сильный у
             # DeepSeek сбивает выбор слов (несёт ересь), а повторы и так режет фильтр в brain
-            body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": 1200,
+            body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": max_tokens,
                                     "frequency_penalty": 0.15, "temperature": 0.7}
             if tool_defs:
                 body["tools"] = tool_defs
@@ -211,7 +230,7 @@ class OpenAICompatLLM:
                         log.exception("tool %s failed", fn.get("name"))
                         out = f"ошибка: {exc}"
                 messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": str(out)})
-        return LLMReply(text=text.strip(), cost_usd=0.0, model=f"{self.provider.id}:{model}")
+        return LLMReply(text=text.strip(), cost_usd=0.0, model=self.answered_by)
 
 
 class _NoImages(Exception):
@@ -235,7 +254,13 @@ async def check_key(provider: str, key: str, transport: httpx.AsyncBaseTransport
             resp = await http.get(f"{base_url_of(provider)}/models", headers={"Authorization": f"Bearer {key}"})
     except httpx.HTTPError as exc:
         return False, f"нет связи с {p.name} ({type(exc).__name__})", []
-    if resp.status_code in (404, 405):  # списка моделей нет (deploy.com) — пробуем коротенький запрос
+    if resp.status_code != 200:
+        return False, f"{p.name} не принял ключ — {_error_text(resp)}", []
+    try:
+        ids = sorted(str(m.get("id")) for m in resp.json().get("data", []) if m.get("id"))
+    except (ValueError, AttributeError):
+        ids = []
+    if provider != "openrouter":  # deploy.com отдаёт список и без ключа — ключ проверяем коротким запросом
         try:
             async with httpx.AsyncClient(timeout=30, transport=transport) as http:
                 resp = await http.post(f"{base_url_of(provider)}/chat/completions",
@@ -246,11 +271,4 @@ async def check_key(provider: str, key: str, transport: httpx.AsyncBaseTransport
             return False, f"нет связи с {p.name} ({type(exc).__name__})", []
         if resp.status_code != 200:
             return False, f"{p.name} не принял ключ — {_error_text(resp)}", []
-        return True, "ключ работает", []
-    if resp.status_code != 200:
-        return False, f"{p.name} не принял ключ — {_error_text(resp)}", []
-    try:
-        ids = sorted(str(m.get("id")) for m in resp.json().get("data", []) if m.get("id"))
-    except (ValueError, AttributeError):
-        ids = []
     return True, f"ключ работает{f', моделей: {len(ids)}' if ids else ''}", ids[:300]

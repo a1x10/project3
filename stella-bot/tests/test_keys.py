@@ -184,12 +184,57 @@ async def test_deploy_requests_go_to_deploy_with_its_key():
                      "deepseek-ai/deepseek-v4.1-flash-1214")]
 
 
-async def test_check_key_without_models_list():
-    # у deploy.com нет /models — ключ проверяется коротким запросом
+async def test_deploy_key_is_really_checked():
+    # список моделей deploy.com отдаёт и без ключа — неверный ключ должен отсеять короткий запрос
     def handler(req: httpx.Request) -> httpx.Response:
         if req.url.path.endswith("/models"):
-            return httpx.Response(404)
+            return httpx.Response(200, json={"data": [{"id": "deepseek-ai/deepseek-v4.1-flash-1214"}]})
+        if req.headers["authorization"] != "Bearer " + "k" * 24:
+            return httpx.Response(401, json={"status_code": 401, "message": "Token is invalid or expired"})
         return httpx.Response(200, json=chat_reply("h"))
 
-    ok, detail, _ = await check_key("deploy", "k" * 24, transport=httpx.MockTransport(handler))
-    assert ok and detail == "ключ работает"
+    ok, _, models = await check_key("deploy", "k" * 24, transport=httpx.MockTransport(handler))
+    assert ok and models == ["deepseek-ai/deepseek-v4.1-flash-1214"]
+    ok, detail, _ = await check_key("deploy", "x" * 24, transport=httpx.MockTransport(handler))
+    assert not ok and "Token is invalid" in detail
+
+
+async def test_deploy_down_falls_back_without_repeating_tools():
+    store = KeyStore()
+    await store.add("deploy", "k" * 24)
+    await store.add("openrouter", KEY_A)
+    models, called = [], []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content)
+        models.append(body["model"])
+        if "deploy.com" in req.url.host:
+            if body["messages"][-1]["role"] == "tool":
+                return httpx.Response(503)
+            return httpx.Response(200, json=chat_reply(tool=("bet", {})))
+        return httpx.Response(200, json=chat_reply("ставка принята"))
+
+    async def bet(args):
+        called.append(args)
+        return "ок"
+
+    llm = OpenAICompatLLM("deploy", "", store, transport=httpx.MockTransport(handler))
+    reply = await llm.ask(system="s", prompt="ставлю", tools=[ToolSpec("bet", "ставка", {"type": "object"}, bet)])
+    assert reply.text == "ставка принята" and len(called) == 1
+    assert models[-1] == "google/gemini-3.5-flash-lite" and reply.model.startswith("openrouter:")
+    await store.remove(store.keys[1].id)  # запасного ключа нет — честная ошибка
+    with pytest.raises(LLMError):
+        await llm.ask(system="s", prompt="ещё", tools=[ToolSpec("bet", "ставка", {"type": "object"}, bet)])
+
+
+async def test_panel_adds_and_activates_deploy(panel, brain, monkeypatch):  # noqa: F811
+    async def fake_test(provider, key, transport=None):
+        return True, "ключ работает", []
+
+    monkeypatch.setattr("bot.llm.openai_compat.check_key", fake_test)
+    h = auth((await login(panel)).json()["token"])
+    r = await panel.post("/admin/api/keys", headers=h, json={"provider": "deploy", "key": "k" * 24})
+    assert r.status_code == 200, r.text
+    r = await panel.put("/admin/api/keys/active", headers=h, json={"backend": "deploy", "model": ""})
+    assert r.status_code == 200, r.text
+    assert r.json()["active"]["model"] == "deepseek-ai/deepseek-v4.1-flash-1214"

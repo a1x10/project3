@@ -44,7 +44,8 @@ PROVIDERS: dict[str, Provider] = {p.id: p for p in (
              "https://openrouter.ai/keys", "Сотни моделей по одному ключу; по умолчанию — Gemini 3.5 Flash Lite (дёшево и быстро)"),
     Provider("deploy", "DeepSeek V4.1 (deploy.com)", "https://api-sf1-cdn.deploy.com/api/v1", DEPLOY_MODEL,
              (DEPLOY_MODEL,), "",
-             "DeepSeek V4.1 Flash по своему ключу; фото и видео не видит — их по-прежнему смотрит OpenRouter"),
+             "DeepSeek V4.1 Flash по своему ключу, видит фото; видео смотрит и картинки рисует по-прежнему OpenRouter. "
+             "Не ответит — вопрос уйдёт в OpenRouter, если его ключ есть"),
 )}
 
 # ключ из .env (OPENROUTER_API_KEY, DEPLOY_API_KEY) — в базе не хранится, в панели только в маске; brain обновляет при старте
