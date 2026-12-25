@@ -319,6 +319,9 @@ class Settings:
     sticker_collect: bool = field(default_factory=lambda: _bool("STICKER_COLLECT", True))
     sticker_collect_limit: int = field(default_factory=lambda: _int("STICKER_COLLECT_LIMIT", 500))
 
+    # --- сторож: сам замечает, что WhatsApp отвалился, и переподключает ---
+    watchdog_enabled: bool = field(default_factory=lambda: _bool("WATCHDOG_ENABLED", True))
+
     # --- алерты ---
     alert_webhook_url: str = field(default_factory=lambda: _str("ALERT_WEBHOOK_URL"))
     log_level: str = field(default_factory=lambda: _str("LOG_LEVEL", "INFO"))

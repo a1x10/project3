@@ -208,6 +208,8 @@ def create_app(s: Settings = settings, brain: Brain | None = None) -> FastAPI:
     @app.get("/health")
     async def health(request: Request) -> dict[str, Any]:
         b: Brain = request.app.state.brain
+        if b.watchdog is not None and b.watchdog.stuck():  # бот завис — Docker пометит, сторож перезапустит
+            raise HTTPException(503, detail="бот завис")
         if not is_local_request(request):
             return {"ok": True}  # не с самого сервера — без подробностей
         return {

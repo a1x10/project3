@@ -150,6 +150,19 @@ class Evolution:
         data = await self._call("GET", f"/instance/connectionState/{self.instance}")
         return str((data.get("instance") or {}).get("state") or data.get("state") or "unknown")
 
+    async def alive(self) -> bool:
+        """Живо ли соединение на деле: состояние бывает open, а отправка — «Connection Closed»."""
+        try:
+            await self._call("POST", f"/instance/setPresence/{self.instance}", json={"presence": "unavailable"})
+        except EvolutionError as exc:
+            text = str(exc).lower()
+            if "closed" in text or "timed out" in text or "terminated" in text:
+                return False
+            if exc.status is None or exc.status >= 500:
+                raise
+            log.info("проверка соединения: %s", exc)  # другая ошибка о соединении не говорит
+        return True
+
     async def group_info(self, group_jid: str) -> dict[str, Any]:
         """Название и участники группы: [{id, phoneNumber?, lid?, admin}] (в LID-группах id — это LID)."""
         data = await self._call("GET", f"/group/findGroupInfos/{self.instance}", params={"groupJid": group_jid})

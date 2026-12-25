@@ -605,6 +605,7 @@ class Caller:
     calls: list[dict[str, Any]] = field(default_factory=list)
     max_minutes: float = 10
     max_per_day: int = 30
+    last_tick: float = field(default_factory=time.monotonic)  # последняя удачная проверка браузера
     prank_only: bool = False  # пранк-линия: входящие не берёт, только звонит с пранками
     _hinted: float = -1e9
     ctx: Any = None
@@ -935,6 +936,11 @@ class Caller:
             return
         self._set("ready", "жду пранков")
 
+    def stuck(self) -> bool:
+        """Проверки браузера давно не удаются. Во время разговора ждём дольше: звонок обрывать нельзя."""
+        limit = (self.max_minutes + 20) * 60 if self.state == "in_call" else 300
+        return time.monotonic() - self.last_tick > limit
+
     def _set(self, state: str, detail: str) -> None:
         if state != self.state:
             log.warning("звонки: состояние — %s (%s)", state, detail)
@@ -1180,6 +1186,8 @@ def make_app(caller: Caller) -> Any:
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
+        if caller.stuck():  # браузер завис или упал — Docker пометит, сторож перезапустит
+            raise HTTPException(503, "браузер не отвечает")
         return {"ok": True}
 
     @app.get("/status")
@@ -1274,6 +1282,7 @@ async def main() -> None:
         while not serve.done():
             try:
                 await caller.tick()
+                caller.last_tick = time.monotonic()
             except Exception as exc:
                 log.warning("звонки: ошибка: %s", exc)
                 caller.state, caller.detail = "error", str(exc)[:200]

@@ -11,6 +11,7 @@ import logging
 import random
 import re
 import time
+from pathlib import Path
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -279,6 +280,7 @@ class Brain:
         self._spend_day = date.today()
         self._today_spend = 0.0
         self._background: list[asyncio.Task] = []
+        self.watchdog: Any = None  # следит за соединением WhatsApp (bot/watchdog.py)
         self.open_floor: dict[str, float] = {}  # чат -> до какого момента ответы считаются ответами ей
         self.group_admins: dict[str, tuple[float, set[str]]] = {}  # группа -> (когда узнали, jid админов)
         self.lid_chats: set[str] = set()  # группы, где участники видны по LID
@@ -329,6 +331,11 @@ class Brain:
 
             self._background.append(asyncio.create_task(poll_forever(self, tg)))
         if self.s.evolution_auto_setup:
+            if self.s.watchdog_enabled:  # до настройки: если Evolution завис, она ждёт долго, а чинить надо сразу
+                from .watchdog import Watchdog
+
+                self.watchdog = Watchdog(self, Path(self.s.data_dir) / "watchdog")
+                self._background.append(asyncio.create_task(self.watchdog.loop()))
             await self.ensure_instance()
         # всегда: «сама пишет» можно включить в панели без перезапуска (тик сам смотрит INITIATIVE_PER_WEEK)
         self._background.append(asyncio.create_task(self._initiative_loop()))

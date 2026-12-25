@@ -97,6 +97,22 @@ services:
     volumes:
       - ./data:/app/data
 
+  # Сторож: упавшее поднимает, зависшее перезапускает, по просьбе бота перезапускает Evolution (WhatsApp отвалился).
+  # Управляет Docker'ом сервера, поэтому изолирован: без сети, выполняет только deploy/watchdog.sh.
+  # Остановить что-то руками: touch data/watchdog/pause (снова следить — rm data/watchdog/pause)
+  watchdog:
+    image: docker:29-cli
+    restart: always
+    network_mode: none
+    init: true
+    entrypoint: ["/bin/sh", "/watchdog.sh"]
+    environment:
+      PROJECT: stella-whatsapp
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./deploy/watchdog.sh:/watchdog.sh:ro
+      - ./data:/data
+
   # Звонки: WhatsApp Web в браузере сам берёт трубку, говорит голосовой агент ElevenLabs.
   # Запуск: docker compose --profile calls up -d   (вход — QR-код в панели, раздел «Звонки»)
   caller:
